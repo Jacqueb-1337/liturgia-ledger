@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Liturgia Ledger</title>
+  <link rel="stylesheet" href="style.css" />
+  <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js" defer></script>
+</head>
+<body>
+
+<!-- ── Auth overlay ─────────────────────────────────────────────────────────── -->
+<div id="auth-screen" class="auth-screen hidden">
+  <div class="auth-box">
+    <h1 class="auth-title">Liturgia Ledger</h1>
+    <p class="auth-sub">Sign in to continue</p>
+    <form id="auth-form">
+      <div class="form-group">
+        <label class="form-label" for="auth-url">API Base URL</label>
+        <input class="form-input" id="auth-url" type="url" placeholder="https://api.example.com" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="auth-token">Token</label>
+        <input class="form-input" id="auth-token" type="password" placeholder="Bearer token" required />
+      </div>
+      <button class="btn primary" type="submit" style="width:100%;margin-top:8px">Sign In</button>
+    </form>
+    <button class="btn ghost" id="auth-offline-btn" style="width:100%;margin-top:8px">Use offline (no sync)</button>
+  </div>
+</div>
+
+<!-- ── Toast container ───────────────────────────────────────────────────────── -->
+<div id="toast-container"></div>
+
+<!-- ── App shell ────────────────────────────────────────────────────────────── -->
+<div id="app-shell">
+
+  <!-- Sidebar -->
+  <nav id="sidebar">
+    <div class="sidebar-header">
+      <div class="sidebar-logo">Liturgia Ledger</div>
+    </div>
+
+    <ul class="nav-list">
+      <li class="nav-item active" data-screen="events" tabindex="0">
+        <svg class="nav-icon" width="18" height="18" viewBox="0 0 18 18" fill="none">
+          <rect x="1" y="3" width="16" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M6 1v4M12 1v4M1 7h16" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        Events
+      </li>
+      <li class="nav-item" data-screen="churches" tabindex="0">
+        <svg class="nav-icon" width="18" height="18" viewBox="0 0 18 18" fill="none">
+          <rect x="2" y="7" width="14" height="10" rx="1" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M9 1v3M7 4h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          <path d="M5 7V5l4-2 4 2v2" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/>
+          <rect x="7" y="12" width="4" height="5" rx="0.5" stroke="currentColor" stroke-width="1.3"/>
+        </svg>
+        Churches
+      </li>
+      <li class="nav-item" data-screen="settings" tabindex="0">
+        <svg class="nav-icon" width="18" height="18" viewBox="0 0 18 18" fill="none">
+          <circle cx="9" cy="9" r="2.5" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M9 1.5v2M9 14.5v2M1.5 9h2M14.5 9h2M3.6 3.6l1.4 1.4M13 13l1.4 1.4M3.6 14.4l1.4-1.4M13 5l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+        </svg>
+        Settings
+      </li>
+    </ul>
+
+    <div class="sidebar-footer">
+      <div id="sync-pill" class="sync-pill offline">
+        <span class="dot"></span>Offline
+      </div>
+    </div>
+  </nav>
+
+  <!-- Main area -->
+  <div id="main-content">
+
+    <!-- Top bar -->
+    <div id="top-bar">
+      <div id="breadcrumb" class="breadcrumb"><span>Events</span></div>
+      <div class="top-bar-actions" id="top-bar-actions"></div>
+    </div>
+
+    <!-- ── SCREEN: Event list ─────────────────────────────────────────────── -->
+    <div class="screen active" id="screen-events">
+      <div class="screen-toolbar">
+        <div class="search-wrap">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <input class="search-input" id="events-search" type="search" placeholder="Search events…" />
+        </div>
+        <button class="btn primary" id="btn-new-event">New Event</button>
+      </div>
+      <div id="events-list" class="event-list"></div>
+      <div id="events-empty" class="empty-state hidden">
+        <div class="empty-icon">
+          <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+            <rect x="4" y="10" width="40" height="34" rx="4" stroke="currentColor" stroke-width="2"/>
+            <path d="M16 4v12M32 4v12M4 20h40" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </div>
+        <p class="empty-text">No events yet</p>
+        <button class="btn primary" id="btn-new-event-empty">Create your first event</button>
+      </div>
+    </div>
+
+    <!-- ── SCREEN: Event dashboard ───────────────────────────────────────── -->
+    <div class="screen" id="screen-event-dashboard">
+      <div class="stat-grid" id="event-stat-grid">
+        <div class="stat-card" id="stat-total">
+          <div class="stat-label">Attendees</div>
+          <div class="stat-value">–</div>
+        </div>
+        <div class="stat-card green" id="stat-checkedin">
+          <div class="stat-label">Checked In</div>
+          <div class="stat-value">–</div>
+        </div>
+        <div class="stat-card green" id="stat-ticket-paid">
+          <div class="stat-label">Tickets Paid</div>
+          <div class="stat-value">–</div>
+        </div>
+        <div class="stat-card accent" id="stat-room">
+          <div class="stat-label">Rooms Req.</div>
+          <div class="stat-value">–</div>
+        </div>
+        <div class="stat-card yellow" id="stat-room-paid">
+          <div class="stat-label">Rooms Paid</div>
+          <div class="stat-value">–</div>
+        </div>
+        <div class="stat-card accent" id="stat-purchases">
+          <div class="stat-label">Purchases</div>
+          <div class="stat-value">–</div>
+        </div>
+      </div>
+
+      <div class="tab-bar" id="event-tabs">
+        <button class="tab-btn active" data-tab="attendees">Attendees</button>
+        <button class="tab-btn" data-tab="rooms">Rooms</button>
+        <button class="tab-btn" data-tab="items">Items / Purchases</button>
+        <button class="tab-btn" data-tab="export">Export</button>
+      </div>
+
+      <!-- Tab: Attendees -->
+      <div class="tab-panel active" id="tab-attendees">
+        <div class="screen-toolbar">
+          <div class="search-wrap">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="none">
+              <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+            </svg>
+            <input class="search-input" id="attendees-search" type="search" placeholder="Search attendees…" />
+          </div>
+          <select class="form-select form-select-sm" id="attendees-church-filter">
+            <option value="">All churches</option>
+          </select>
+          <button class="btn primary" id="btn-add-attendee">Add Attendee</button>
+        </div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table" id="attendees-table">
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Church</th>
+                <th>Ticket</th>
+                <th>Room</th>
+                <th>Room Paid</th>
+                <th>Checked In</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="attendees-tbody"></tbody>
+          </table>
+        </div>
+        <div id="attendees-empty" class="empty-state hidden">
+          <p class="empty-text">No attendees yet</p>
+          <button class="btn primary" id="btn-add-attendee-empty">Add first attendee</button>
+        </div>
+      </div>
+
+      <!-- Tab: Rooms -->
+      <div class="tab-panel" id="tab-rooms">
+        <div class="screen-toolbar">
+          <button class="btn primary" id="btn-add-room">Add Room</button>
+        </div>
+        <div id="rooms-grid" class="rooms-grid"></div>
+        <div id="rooms-empty" class="empty-state hidden">
+          <p class="empty-text">No rooms yet</p>
+          <button class="btn primary" id="btn-add-room-empty">Add first room</button>
+        </div>
+      </div>
+
+      <!-- Tab: Items / Purchases -->
+      <div class="tab-panel" id="tab-items">
+        <div class="screen-toolbar">
+          <button class="btn ghost" id="btn-manage-prefab">Manage Items</button>
+          <button class="btn primary" id="btn-add-purchase">Add Purchase</button>
+        </div>
+        <div class="ledger-table-wrap">
+          <table class="ledger-table" id="purchases-table">
+            <thead>
+              <tr>
+                <th>Attendee</th>
+                <th>Item</th>
+                <th>Amount</th>
+                <th>Date</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="purchases-tbody"></tbody>
+          </table>
+        </div>
+        <div id="purchases-empty" class="empty-state hidden">
+          <p class="empty-text">No purchases yet</p>
+        </div>
+      </div>
+
+      <!-- Tab: Export -->
+      <div class="tab-panel" id="tab-export">
+        <div class="export-panel">
+          <h3 class="export-heading">Export Event Data</h3>
+          <p class="export-description">Download a summary of this event including attendees, check-in status, room assignments, and purchases.</p>
+          <div class="export-actions">
+            <button class="btn primary" id="btn-export-excel">Export to Excel (.xlsx)</button>
+            <button class="btn ghost" id="btn-export-csv">Export Attendees (.csv)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ── SCREEN: Churches (global) ─────────────────────────────────────── -->
+    <div class="screen" id="screen-churches">
+      <div class="screen-toolbar">
+        <div class="search-wrap">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 16 16" fill="none">
+            <circle cx="6.5" cy="6.5" r="4" stroke="currentColor" stroke-width="1.5"/>
+            <path d="M10 10l3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+          </svg>
+          <input class="search-input" id="churches-search" type="search" placeholder="Search churches…" />
+        </div>
+        <button class="btn primary" id="btn-new-church">Add Church</button>
+      </div>
+      <div class="ledger-table-wrap">
+        <table class="ledger-table" id="churches-table">
+          <thead>
+            <tr>
+              <th>Church Name</th>
+              <th>City / Region</th>
+              <th>Contact</th>
+              <th>Events</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="churches-tbody"></tbody>
+        </table>
+      </div>
+      <div id="churches-empty" class="empty-state hidden">
+        <p class="empty-text">No churches yet</p>
+        <button class="btn primary" id="btn-new-church-empty">Add first church</button>
+      </div>
+    </div>
+
+    <!-- ── SCREEN: Settings ───────────────────────────────────────────────── -->
+    <div class="screen" id="screen-settings">
+      <div class="settings-panel">
+        <div class="settings-section">
+          <h3 class="settings-heading">Sync</h3>
+          <div class="form-group">
+            <label class="form-label" for="setting-api-url">API Base URL</label>
+            <input class="form-input" id="setting-api-url" type="url" placeholder="https://api.example.com" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="setting-api-token">Token</label>
+            <input class="form-input" id="setting-api-token" type="password" placeholder="Bearer token" />
+          </div>
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:12px;">
+            <button class="btn primary" id="btn-save-sync">Save</button>
+            <button class="btn ghost" id="btn-sync-now">Sync Now</button>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-heading">Appearance</h3>
+          <div class="form-group" style="flex-direction:row;align-items:center;gap:12px;">
+            <label class="form-label" style="margin:0">Dark Mode</label>
+            <div class="toggle" id="toggle-dark-mode"></div>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <h3 class="settings-heading">Data</h3>
+          <button class="btn danger" id="btn-clear-data">Clear All Local Data</button>
+          <p class="settings-hint">This clears IndexedDB. Remote data will re-sync on next connection.</p>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /#main-content -->
+</div><!-- /#app-shell -->
+
+<!-- ═══════════════════════════════════════════════════
+     MODALS
+════════════════════════════════════════════════════ -->
+
+<!-- Event editor modal -->
+<div class="modal-backdrop hidden" id="modal-event">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-event-title">New Event</div>
+      <button class="modal-close" data-close="modal-event">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="event-id" />
+      <div class="form-group">
+        <label class="form-label" for="event-name">Event Name <span class="required">*</span></label>
+        <input class="form-input" id="event-name" type="text" placeholder="Annual Conference 2025" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="event-start">Start Date</label>
+          <input class="form-input" id="event-start" type="date" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="event-end">End Date</label>
+          <input class="form-input" id="event-end" type="date" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="event-location">Location</label>
+        <input class="form-input" id="event-location" type="text" placeholder="City, Venue" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="event-ticket-price">Ticket Price ($)</label>
+          <input class="form-input" id="event-ticket-price" type="number" min="0" step="0.01" placeholder="0.00" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="event-room-price">Room Price / night ($)</label>
+          <input class="form-input" id="event-room-price" type="number" min="0" step="0.01" placeholder="0.00" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="event-notes">Notes</label>
+        <textarea class="form-input" id="event-notes" rows="3" placeholder="Optional notes…"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-event">Cancel</button>
+      <button class="btn primary" id="btn-save-event">Save Event</button>
+    </div>
+  </div>
+</div>
+
+<!-- Church editor modal -->
+<div class="modal-backdrop hidden" id="modal-church">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-church-title">New Church</div>
+      <button class="modal-close" data-close="modal-church">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="church-id" />
+      <div class="form-group">
+        <label class="form-label" for="church-name">Church Name <span class="required">*</span></label>
+        <input class="form-input" id="church-name" type="text" placeholder="First Baptist Church" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="church-city">City / Region</label>
+        <input class="form-input" id="church-city" type="text" placeholder="City, State" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="church-contact">Contact Name</label>
+        <input class="form-input" id="church-contact" type="text" placeholder="Pastor John Smith" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="church-email">Contact Email</label>
+        <input class="form-input" id="church-email" type="email" placeholder="pastor@church.org" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="church-phone">Phone</label>
+        <input class="form-input" id="church-phone" type="tel" placeholder="(555) 000-0000" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="church-notes">Notes</label>
+        <textarea class="form-input" id="church-notes" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-church">Cancel</button>
+      <button class="btn primary" id="btn-save-church">Save Church</button>
+    </div>
+  </div>
+</div>
+
+<!-- Attendee editor modal -->
+<div class="modal-backdrop hidden" id="modal-attendee">
+  <div class="modal wide">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-attendee-title">Add Attendee</div>
+      <button class="modal-close" data-close="modal-attendee">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="attendee-id" />
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="attendee-first">First Name <span class="required">*</span></label>
+          <input class="form-input" id="attendee-first" type="text" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="attendee-last">Last Name <span class="required">*</span></label>
+          <input class="form-input" id="attendee-last" type="text" required />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="attendee-church">Church</label>
+          <select class="form-input" id="attendee-church">
+            <option value="">-- No church --</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="attendee-email">Email</label>
+          <input class="form-input" id="attendee-email" type="email" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="attendee-phone">Phone</label>
+          <input class="form-input" id="attendee-phone" type="tel" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="attendee-ticket-paid">Ticket Paid</label>
+          <div class="toggle" id="attendee-toggle-ticket"></div>
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Room Requested</label>
+          <div class="toggle" id="attendee-toggle-room"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Room Paid</label>
+          <div class="toggle" id="attendee-toggle-room-paid"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Checked In</label>
+          <div class="toggle" id="attendee-toggle-checkedin"></div>
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="attendee-notes">Notes</label>
+        <textarea class="form-input" id="attendee-notes" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-attendee">Cancel</button>
+      <button class="btn primary" id="btn-save-attendee">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Room editor modal -->
+<div class="modal-backdrop hidden" id="modal-room">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-room-title">Add Room</div>
+      <button class="modal-close" data-close="modal-room">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="room-id" />
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="room-name">Room / Unit <span class="required">*</span></label>
+          <input class="form-input" id="room-name" type="text" placeholder="Room 101" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="room-capacity">Capacity</label>
+          <input class="form-input" id="room-capacity" type="number" min="1" placeholder="2" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="room-type">Type</label>
+        <input class="form-input" id="room-type" type="text" placeholder="Single, Double, Suite…" />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="room-notes">Notes</label>
+        <textarea class="form-input" id="room-notes" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-room">Cancel</button>
+      <button class="btn primary" id="btn-save-room">Save Room</button>
+    </div>
+  </div>
+</div>
+
+<!-- Room assignment modal -->
+<div class="modal-backdrop hidden" id="modal-assign-room">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Assign Room</div>
+      <button class="modal-close" data-close="modal-assign-room">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="assign-attendee-id" />
+      <p id="assign-attendee-name" class="modal-subtext"></p>
+      <div class="form-group">
+        <label class="form-label" for="assign-room-select">Select Room</label>
+        <select class="form-input" id="assign-room-select">
+          <option value="">-- Unassigned --</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-assign-room">Cancel</button>
+      <button class="btn primary" id="btn-confirm-room-assign">Assign</button>
+    </div>
+  </div>
+</div>
+
+<!-- Purchase modal -->
+<div class="modal-backdrop hidden" id="modal-purchase">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-purchase-title">Add Purchase</div>
+      <button class="modal-close" data-close="modal-purchase">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="purchase-id" />
+      <div class="form-group">
+        <label class="form-label" for="purchase-attendee">Attendee</label>
+        <select class="form-input" id="purchase-attendee">
+          <option value="">-- General / Event --</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="purchase-item">Item</label>
+        <div class="prefab-picker" id="prefab-picker"></div>
+        <input class="form-input" id="purchase-item" type="text" placeholder="Item description" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="purchase-amount">Amount ($) <span class="required">*</span></label>
+          <input class="form-input" id="purchase-amount" type="number" min="0" step="0.01" placeholder="0.00" required />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="purchase-date">Date</label>
+          <input class="form-input" id="purchase-date" type="date" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="purchase-notes">Notes</label>
+        <textarea class="form-input" id="purchase-notes" rows="2"></textarea>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-purchase">Cancel</button>
+      <button class="btn primary" id="btn-save-purchase">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Prefab item manager modal -->
+<div class="modal-backdrop hidden" id="modal-prefab">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Manage Items</div>
+      <button class="modal-close" data-close="modal-prefab">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="screen-toolbar" style="padding:0 0 12px 0;border:none;">
+        <button class="btn primary btn-sm" id="btn-add-prefab-item">Add Item</button>
+      </div>
+      <div class="ledger-table-wrap" style="max-height:320px">
+        <table class="ledger-table" id="prefab-table">
+          <thead><tr><th>Item Name</th><th>Default Price</th><th></th></tr></thead>
+          <tbody id="prefab-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-prefab">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Add/edit prefab item inline modal -->
+<div class="modal-backdrop hidden" id="modal-prefab-item">
+  <div class="modal narrow">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-prefab-item-title">Add Item</div>
+      <button class="modal-close" data-close="modal-prefab-item">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="prefab-item-id" />
+      <div class="form-group">
+        <label class="form-label" for="prefab-item-name">Item Name <span class="required">*</span></label>
+        <input class="form-input" id="prefab-item-name" type="text" required />
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="prefab-item-price">Default Price ($)</label>
+        <input class="form-input" id="prefab-item-price" type="number" min="0" step="0.01" placeholder="0.00" />
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-prefab-item">Cancel</button>
+      <button class="btn primary" id="btn-save-prefab-item">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Scripts ───────────────────────────────────────────────────────────────── -->
+<script type="module" src="app.js"></script>
+</body>
+</html>
