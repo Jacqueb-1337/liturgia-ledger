@@ -12,6 +12,10 @@ import {
   fmtCurrency, fmtDate, fmtDateRange,
   updateSyncPill, filterList
 } from './ui.js';
+import {
+  ensureAuth, requestMagicLink, validateManualToken,
+  storeToken, clearToken, getServerUrl, waitForDeepLinkToken,
+} from './auth.js';
 
 // ── State ─────────────────────────────────────────────────────────────────────
 const state = {
@@ -272,15 +276,25 @@ async function renderChurches() {
 
 // ── SCREEN: Settings ──────────────────────────────────────────────────────────
 async function renderSettings() {
-  const apiUrl   = await DB.kvGet('api_base') || '';
-  const apiToken = await DB.kvGet('api_token') || '';
-  document.getElementById('setting-api-url').value   = apiUrl;
-  document.getElementById('setting-api-token').value = apiToken;
+  const token = await window.ledgerBridge?.getToken() || await DB.kvGet('auth_token') || '';
+  const emailEl = document.getElementById('account-email');
+  const planEl  = document.getElementById('account-plan');
+  if (emailEl) {
+    if (token) {
+      try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        emailEl.textContent = payload.email || payload.sub || 'Signed in';
+        if (planEl) planEl.textContent = payload.plan || '';
+      } catch {
+        emailEl.textContent = 'Signed in';
+      }
+    } else {
+      emailEl.textContent = 'Not signed in';
+    }
+  }
   const darkNow = document.body.classList.contains('dark-theme');
   const tog = document.getElementById('toggle-dark-mode');
-  if (tog) {
-    tog.classList.toggle('on', darkNow);
-  }
+  if (tog) tog.classList.toggle('on', darkNow);
 }
 
 // ── Modal helpers ─────────────────────────────────────────────────────────────
@@ -876,18 +890,17 @@ function wireEvents() {
   });
 
   // ── Settings ──
-  document.getElementById('btn-save-sync').addEventListener('click', async () => {
-    const url   = document.getElementById('setting-api-url').value.trim();
-    const token = document.getElementById('setting-api-token').value.trim();
-    await DB.kvSet('api_base',  url);
-    await DB.kvSet('api_token', token);
-    if (url && token) Sync.configureSync(url, token);
-    showToast('Settings saved', 'success');
-  });
-
   document.getElementById('btn-sync-now').addEventListener('click', async () => {
     try { await Sync.syncNow(); showToast('Sync complete', 'success'); }
     catch (e) { showToast('Sync failed: ' + e.message, 'error'); }
+  });
+
+  document.getElementById('btn-sign-out').addEventListener('click', async () => {
+    const ok = await confirmDialog('Sign out? You will need to sign in again.', { dangerous: true });
+    if (!ok) return;
+    await clearToken();
+    showToast('Signed out', 'info');
+    setTimeout(() => location.reload(), 800);
   });
 
   document.getElementById('toggle-dark-mode').addEventListener('click', () => {
@@ -902,21 +915,6 @@ function wireEvents() {
     showToast('Local data cleared. Reload to start fresh.', 'info', 5000);
   });
 
-  // ── Auth form ──
-  document.getElementById('auth-form').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const url   = document.getElementById('auth-url').value.trim();
-    const token = document.getElementById('auth-token').value.trim();
-    await DB.kvSet('api_base',  url);
-    await DB.kvSet('api_token', token);
-    Sync.configureSync(url, token);
-    document.getElementById('auth-screen').classList.add('hidden');
-    showToast('Signed in', 'success');
-  });
-
-  document.getElementById('auth-offline-btn').addEventListener('click', () => {
-    document.getElementById('auth-screen').classList.add('hidden');
-  });
 }
 
 // ── Sync status pill ──────────────────────────────────────────────────────────
@@ -924,32 +922,171 @@ function wireSyncPill() {
   Sync.onSyncStatusChange((status, count) => updateSyncPill(status, count));
 }
 
+// ── Auth screen controller ────────────────────────────────────────────────────
+let _authResolve = null;
+
+function showAuthScreen(server, prefillEmail) {
+  const screen = document.getElementById('auth-screen');
+  screen.classList.remove('hidden');
+
+  // Reset to email step
+  document.getElementById('auth-step-email').classList.remove('hidden');
+  document.getElementById('auth-step-waiting').classList.add('hidden');
+  document.getElementById('auth-error').classList.add('hidden');
+  document.getElementById('auth-error').textContent = '';
+  if (prefillEmail) document.getElementById('auth-email').value = prefillEmail;
+
+  // Show worship hint if no worship token was found
+  document.getElementById('auth-worship-hint').classList.remove('hidden');
+
+  // Return a promise that resolves when auth succeeds
+  return new Promise((resolve) => { _authResolve = resolve; });
+}
+
+function dismissAuthScreen(token, server) {
+  document.getElementById('auth-screen').classList.add('hidden');
+  if (_authResolve) { _authResolve({ token, server }); _authResolve = null; }
+}
+
+function wireAuthScreen() {
+  let _currentServer = '';
+
+  async function resolveServer() {
+    _currentServer = await getServerUrl();
+    return _currentServer;
+  }
+
+  // Send magic link
+  document.getElementById('btn-send-magic').addEventListener('click', async () => {
+    const email = document.getElementById('auth-email').value.trim();
+    if (!email) {
+      showAuthError('Please enter your email address.');
+      return;
+    }
+    const server = await resolveServer();
+    setAuthLoading(true);
+    try {
+      const result = await requestMagicLink(email, server);
+      if (result.ok) {
+        // Transition to waiting step
+        document.getElementById('auth-step-email').classList.add('hidden');
+        document.getElementById('auth-step-waiting').classList.remove('hidden');
+        document.getElementById('auth-waiting-email').textContent = email;
+        // Listen for deep-link token arriving
+        waitForDeepLinkToken().then(token => onTokenReceived(token, server));
+      } else {
+        showAuthError('Could not send magic link. Check the server URL in Settings or try pasting a token below.');
+      }
+    } catch {
+      showAuthError('Network error. Try pasting a token manually below.');
+    } finally {
+      setAuthLoading(false);
+    }
+  });
+
+  // Resend
+  document.getElementById('btn-resend-magic').addEventListener('click', () => {
+    document.getElementById('auth-step-email').classList.remove('hidden');
+    document.getElementById('auth-step-waiting').classList.add('hidden');
+  });
+
+  // Manual token verify
+  document.getElementById('btn-verify-token').addEventListener('click', async () => {
+    const token  = document.getElementById('auth-token-input').value.trim();
+    const server = await resolveServer();
+    if (!token) { showAuthError('Please paste a token.'); return; }
+    setAuthLoading(true);
+    try {
+      const status = await validateManualToken(token, server);
+      if (status) {
+        await onTokenReceived(token, server);
+      } else {
+        showAuthError('Token is invalid or expired.');
+      }
+    } catch {
+      showAuthError('Could not verify token.');
+    } finally {
+      setAuthLoading(false);
+    }
+  });
+
+  // Enter key on token input
+  document.getElementById('auth-token-input').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('btn-verify-token').click();
+  });
+  document.getElementById('auth-email').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') document.getElementById('btn-send-magic').click();
+  });
+}
+
+async function onTokenReceived(token, server) {
+  await storeToken(token, server);
+  Sync.configureSync(server, token);
+  Sync.startAutoSync(60000);
+  dismissAuthScreen(token, server);
+  showToast('Signed in', 'success');
+}
+
+function showAuthError(msg) {
+  const el = document.getElementById('auth-error');
+  el.textContent = msg;
+  el.classList.remove('hidden');
+}
+
+function setAuthLoading(on) {
+  document.getElementById('btn-send-magic').disabled    = on;
+  document.getElementById('btn-verify-token').disabled  = on;
+}
+
 // ── Bootstrap ────────────────────────────────────────────────────────────────
 async function init() {
   await DB.openDB();
 
-  // Load churches globally (needed by attendee forms everywhere)
-  state.churches = await DB.listChurches();
-
-  // Dark mode
+  // Dark mode first (before any UI renders)
   const dm = await DB.kvGet('dark_mode');
   if (dm === '1') document.body.classList.add('dark-theme');
 
-  // Sync config
-  const apiBase  = await DB.kvGet('api_base');
-  const apiToken = await DB.kvGet('api_token');
-  if (apiBase && apiToken) {
-    Sync.configureSync(apiBase, apiToken);
-    Sync.startAutoSync(60000);
-  }
-
   wireSyncPill();
   wireEvents();
-  navigate('events');
+  wireAuthScreen();
 
-  // Show auth screen if first launch (no api_base configured) — optional
-  // Uncomment to require sign-in before use:
-  // if (!apiBase) document.getElementById('auth-screen').classList.remove('hidden');
+  // Wire deep-link token handler (for re-auth after expiry)
+  window.ledgerBridge?.onDeepLinkToken?.(async ({ token }) => {
+    const server = await getServerUrl();
+    await onTokenReceived(token, server);
+  });
+
+  // Auth check: own token → worship token → show login
+  const authResult = await ensureAuth({
+    onProgress: (msg) => {
+      document.getElementById('auth-status-top').textContent = msg;
+      document.getElementById('auth-screen').classList.remove('hidden');
+    },
+    onNeedLogin: (server, prefillEmail) => {
+      // Will be resolved when wireAuthScreen completes login
+    },
+  });
+
+  if (!authResult) {
+    // No stored/worship token — show login screen and wait
+    const server = await getServerUrl();
+    const { token: newToken, server: newServer } = await showAuthScreen(server, null);
+    Sync.configureSync(newServer, newToken);
+    Sync.startAutoSync(60000);
+  } else {
+    // Dismiss any progress overlay, configure sync
+    document.getElementById('auth-screen').classList.add('hidden');
+    Sync.configureSync(authResult.server, authResult.token);
+    Sync.startAutoSync(60000);
+    if (authResult.fromWorship) {
+      showToast('Signed in via Liturgia', 'success');
+    }
+  }
+
+  // Load churches globally (needed by attendee forms everywhere)
+  state.churches = await DB.listChurches();
+
+  navigate('events');
 }
 
 init().catch(err => {

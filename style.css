@@ -1082,3 +1082,42 @@ body.dark-theme .auth-box {
   background: #23272a;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
 }
+
+.auth-waiting-icon { text-align: center; font-size: 36px; margin: 8px 0; }
+.auth-waiting-text { font-size: 15px; font-weight: 600; text-align: center; color: #333; }
+body.dark-theme .auth-waiting-text { color: #eee; }
+.auth-waiting-sub { font-size: 12px; text-align: center; color: #888; }
+
+.auth-divider {
+  display: flex; align-items: center; gap: 8px;
+  color: #aaa; font-size: 12px;
+}
+.auth-divider::before, .auth-divider::after {
+  content: ''; flex: 1; border-top: 1px solid #ddd;
+}
+body.dark-theme .auth-divider::before,
+body.dark-theme .auth-divider::after { border-top-color: #444; }
+
+.auth-error {
+  background: #fef0f0; color: #c00;
+  border: 1px solid #fbb; padding: 8px 12px;
+  border-radius: 6px; font-size: 12px;
+}
+body.dark-theme .auth-error { background: #3a1a1a; color: #f88; border-color: #633; }
+
+.auth-worship-hint {
+  font-size: 11px; color: #888; text-align: center;
+  border-top: 1px dashed #ddd; padding-top: 12px;
+}
+body.dark-theme .auth-worship-hint { color: #666; border-top-color: #333; }
+
+.auth-btn-full { width: 100%; }
+
+.account-info {
+  background: #f5f5f5; border-radius: 8px; padding: 12px 16px; margin-bottom: 4px;
+}
+body.dark-theme .account-info { background: #2d2d2d; }
+.account-email { font-size: 14px; font-weight: 600; color: #222; }
+body.dark-theme .account-email { color: #eee; }
+.account-plan { font-size: 12px; color: #666; margin-top: 2px; }
+body.dark-theme .account-plan { color: #999; }

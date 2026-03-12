@@ -3,5 +3,11 @@
   "version": "0.1.0",
   "private": true,
   "description": "Church attendance and financial tracking module for Liturgia",
-  "type": "module"
+  "main": "electron-main.js",
+  "scripts": {
+    "start": "electron ."
+  },
+  "devDependencies": {
+    "electron": "^34.0.0"
+  }
 }

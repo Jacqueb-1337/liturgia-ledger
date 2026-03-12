@@ -12,20 +12,46 @@
 <!-- ── Auth overlay ─────────────────────────────────────────────────────────── -->
 <div id="auth-screen" class="auth-screen hidden">
   <div class="auth-box">
-    <h1 class="auth-title">Liturgia Ledger</h1>
-    <p class="auth-sub">Sign in to continue</p>
-    <form id="auth-form">
+    <div class="auth-logo">Liturgia Ledger</div>
+    <p class="auth-sub" id="auth-status-top">Sign in to continue</p>
+
+    <!-- Step 1: Email entry -->
+    <div id="auth-step-email">
       <div class="form-group">
-        <label class="form-label" for="auth-url">API Base URL</label>
-        <input class="form-input" id="auth-url" type="url" placeholder="https://api.example.com" required />
+        <label class="form-label" for="auth-email">Email address</label>
+        <input class="form-input" id="auth-email" type="email" placeholder="you@example.com" autocomplete="email" />
       </div>
+      <button class="btn primary auth-btn-full" id="btn-send-magic">Send Magic Link</button>
+      <div id="auth-error" class="auth-error hidden"></div>
+    </div>
+
+    <!-- Step 2: Waiting for link click -->
+    <div id="auth-step-waiting" class="hidden">
+      <div class="auth-waiting-icon">
+        <svg width="40" height="40" viewBox="0 0 40 40" fill="none">
+          <rect x="4" y="10" width="32" height="22" rx="3" stroke="currentColor" stroke-width="1.8"/>
+          <path d="M4 13l16 10 16-10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>
+        </svg>
+      </div>
+      <p class="auth-waiting-text">Check your email and click the magic link.</p>
+      <p class="auth-waiting-sub" id="auth-waiting-email"></p>
+      <button class="btn ghost auth-btn-full" id="btn-resend-magic">Resend email</button>
+    </div>
+
+    <!-- Manual token entry (always available as fallback) -->
+    <div class="auth-divider"><span>or enter token manually</span></div>
+    <div id="auth-manual-wrap">
       <div class="form-group">
-        <label class="form-label" for="auth-token">Token</label>
-        <input class="form-input" id="auth-token" type="password" placeholder="Bearer token" required />
+        <label class="form-label" for="auth-token-input">Token</label>
+        <input class="form-input" id="auth-token-input" type="password" placeholder="Paste token from email" />
       </div>
-      <button class="btn primary" type="submit" style="width:100%;margin-top:8px">Sign In</button>
-    </form>
-    <button class="btn ghost" id="auth-offline-btn" style="width:100%;margin-top:8px">Use offline (no sync)</button>
+      <button class="btn ghost auth-btn-full" id="btn-verify-token">Verify Token</button>
+    </div>
+
+    <!-- Worship import hint (shown when worship token attempt failed) -->
+    <div id="auth-worship-hint" class="auth-worship-hint hidden">
+      <span>No Liturgia session found. Sign in above to get started.</span>
+    </div>
   </div>
 </div>
 
@@ -267,18 +293,14 @@
     <div class="screen" id="screen-settings">
       <div class="settings-panel">
         <div class="settings-section">
-          <h3 class="settings-heading">Sync</h3>
-          <div class="form-group">
-            <label class="form-label" for="setting-api-url">API Base URL</label>
-            <input class="form-input" id="setting-api-url" type="url" placeholder="https://api.example.com" />
+          <h3 class="settings-heading">Account</h3>
+          <div class="account-info" id="account-info">
+            <div class="account-email" id="account-email">—</div>
+            <div class="account-plan" id="account-plan"></div>
           </div>
-          <div class="form-group">
-            <label class="form-label" for="setting-api-token">Token</label>
-            <input class="form-input" id="setting-api-token" type="password" placeholder="Bearer token" />
-          </div>
-          <div class="form-group" style="flex-direction:row;align-items:center;gap:12px;">
-            <button class="btn primary" id="btn-save-sync">Save</button>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
             <button class="btn ghost" id="btn-sync-now">Sync Now</button>
+            <button class="btn danger" id="btn-sign-out">Sign Out</button>
           </div>
         </div>
 
