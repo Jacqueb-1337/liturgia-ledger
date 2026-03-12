@@ -647,6 +647,28 @@ body.dark-theme .form-label { color: #999; }
 .form-row .form-group { flex: 1; min-width: 0; }
 .form-hint { font-size: 11px; color: #aaa; }
 
+/* ─── Form inputs ────────────────────────────────────────────────────────── */
+.form-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  font-size: 13px;
+  font-family: inherit;
+  border: 1px solid #d0d0d0;
+  border-radius: 5px;
+  background: #fff;
+  color: #222;
+  outline: none;
+  transition: border-color 0.15s, box-shadow 0.15s;
+}
+.form-input:focus { border-color: #0078d4; box-shadow: 0 0 0 2px rgba(0,120,212,0.15); }
+.form-input::placeholder { color: #bbb; }
+textarea.form-input { resize: vertical; min-height: 64px; }
+select.form-input { cursor: pointer; }
+body.dark-theme .form-input { background: #1e2124; border-color: #3a3f42; color: #ddd; }
+body.dark-theme .form-input:focus { border-color: #4da6ff; box-shadow: 0 0 0 2px rgba(77,166,255,0.15); }
+body.dark-theme .form-input::placeholder { color: #555; }
+
 /* ─── Checkbox ────────────────────────────────────────────────────────────── */
 input[type="checkbox"].ledger-cb {
   width: 16px; height: 16px;
