@@ -1,13 +1,51 @@
 {
   "name": "liturgia-ledger",
   "version": "0.1.0",
+  "author": "Jacqueb <contact@jacqueb.me>",
   "private": true,
-  "description": "Church attendance and financial tracking module for Liturgia",
+  "description": "Liturgia Ledger — church event and attendance tracking",
   "main": "electron-main.js",
   "scripts": {
-    "start": "electron ."
+    "start": "electron .",
+    "build": "electron-builder",
+    "build:mac": "electron-builder --mac",
+    "build:linux": "electron-builder --linux"
+  },
+  "build": {
+    "appId": "com.jacqueb.liturgia-ledger",
+    "productName": "Liturgia Ledger",
+    "artifactName": "liturgia-ledger.${ext}",
+    "win": {
+      "target": "nsis"
+    },
+    "mac": {
+      "target": "dmg"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "category": "Office"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowElevation": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Liturgia Ledger",
+      "runAfterFinish": false
+    },
+    "files": [
+      "**/*",
+      "!node_modules/*/{CHANGELOG.md,README.md,README,readme.md,readme}",
+      "!**/test",
+      "!**/*.map"
+    ]
   },
   "devDependencies": {
-    "electron": "^34.0.0"
+    "electron": "^34.0.0",
+    "electron-builder": "^26.8.1"
   }
 }

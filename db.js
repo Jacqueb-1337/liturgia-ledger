@@ -4,38 +4,70 @@
  */
 
 const DB_NAME = 'liturgia-ledger';
-const DB_VERSION = 1;
+const DB_VERSION = 6; // bumped: added memberNumber index on members
 
 const STORES = {
-  events:       { keyPath: 'id' },
-  churches:     { keyPath: 'id' },
-  attendees:    { keyPath: 'id', indices: [{ name: 'event_id', unique: false }, { name: 'church_id', unique: false }] },
-  rooms:        { keyPath: 'id', indices: [{ name: 'event_id', unique: false }] },
-  room_occupants:{ keyPath: 'id', indices: [{ name: 'room_id', unique: false }, { name: 'attendee_id', unique: false }] },
-  purchases:    { keyPath: 'id', indices: [{ name: 'event_id', unique: false }, { name: 'attendee_id', unique: false }] },
-  prefab_items: { keyPath: 'id', indices: [{ name: 'event_id', unique: false }] },
-  sync_queue:   { keyPath: 'id', indices: [{ name: 'created_at', unique: false }] },
-  kv:           { keyPath: 'key' },
+  events:        { keyPath: 'id' },
+  churches:      { keyPath: 'id' },
+  attendees:     { keyPath: 'id', indices: [{ name: 'eventId', unique: false }, { name: 'churchId', unique: false }] },
+  rooms:         { keyPath: 'id', indices: [{ name: 'eventId', unique: false }] },
+  room_occupants:{ keyPath: 'id', indices: [{ name: 'roomId', unique: false }, { name: 'attendeeId', unique: false }] },
+  purchases:     { keyPath: 'id', indices: [{ name: 'eventId', unique: false }, { name: 'attendeeId', unique: false }] },
+  prefab_items:  { keyPath: 'id', indices: [{ name: 'eventId', unique: false }, { name: 'roomId', unique: false }] },
+  members:       { keyPath: 'id', indices: [{ name: 'churchId', unique: false }, { name: 'memberNumber', unique: false }] },
+  sync_queue:    { keyPath: 'id', indices: [{ name: 'created_at', unique: false }] },
+  kv:            { keyPath: 'key' },
 };
 
 let _db = null;
 
 export async function openDB() {
   if (_db) return _db;
+  const MAX_TRIES = 5;
+  const DELAY_MS  = 600;
+  let lastErr;
+  for (let i = 0; i < MAX_TRIES; i++) {
+    try {
+      _db = await _openOnce();
+      return _db;
+    } catch (e) {
+      lastErr = e;
+      // "UnknownError: Internal error" happens when Chromium's quota DB is
+      // still locked by a previous instance.  Wait and retry.
+      if (i < MAX_TRIES - 1) await new Promise(r => setTimeout(r, DELAY_MS * (i + 1)));
+    }
+  }
+  throw lastErr;
+}
+
+function _openOnce() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = (e) => {
-      const db = e.target.result;
+      const db  = e.target.result;
+      const txn = e.target.transaction;
       for (const [name, cfg] of Object.entries(STORES)) {
+        let store;
         if (!db.objectStoreNames.contains(name)) {
-          const store = db.createObjectStore(name, { keyPath: cfg.keyPath });
-          (cfg.indices || []).forEach(idx => {
-            store.createIndex(idx.name, idx.name, { unique: idx.unique });
-          });
+          store = db.createObjectStore(name, { keyPath: cfg.keyPath });
+        } else {
+          // Get existing store from the upgrade transaction
+          store = txn.objectStore(name);
         }
+        // Remove obsolete indices (e.g. old snake_case names from v1)
+        const wanted = new Set((cfg.indices || []).map(i => i.name));
+        Array.from(store.indexNames).forEach(existing => {
+          if (!wanted.has(existing)) store.deleteIndex(existing);
+        });
+        // Add any missing indices
+        (cfg.indices || []).forEach(idx => {
+          if (!store.indexNames.contains(idx.name)) {
+            store.createIndex(idx.name, idx.name, { unique: idx.unique });
+          }
+        });
       }
     };
-    req.onsuccess = (e) => { _db = e.target.result; resolve(_db); };
+    req.onsuccess = (e) => { resolve(e.target.result); };
     req.onerror   = () => reject(req.error);
   });
 }
@@ -151,6 +183,18 @@ async function mutate(store, record) {
   return record;
 }
 
+// Enqueue a field-level patch (only the listed fields + updated_at are sent to server).
+// Uses the same sync_queue table; action='patch'.
+export async function enqueuePatch(store, id, fields) {
+  const patch = { ...fields, id, updated_at: new Date().toISOString() };
+  // Also update IDB with the same values so local state is consistent
+  const current = await getById(store, id);
+  if (current) {
+    await put(store, { ...current, ...patch, sync_status: 'pending' });
+  }
+  await enqueueSync({ store, action: 'patch', id, patch });
+}
+
 async function deleteRecord(store, id) {
   await remove(store, id);
   await enqueueSync({ store, action: 'delete', id });
@@ -166,6 +210,7 @@ export async function listEvents() {
 export async function saveEvent(event) {
   if (!event.id) event.id = newId();
   if (!event.created_at) event.created_at = new Date().toISOString();
+  if (!event.scope) event.scope = 'local'; // default: not synced to server
   return mutate('events', event);
 }
 
@@ -186,10 +231,44 @@ export async function saveChurch(church) {
 
 export async function deleteChurch(id) { return deleteRecord('churches', id); }
 
+// ── Members (church roster, persistent across events) ────────────────────────
+
+export async function listMembers(churchId) {
+  const all = await getAllByIndex('members', 'churchId', churchId);
+  return all.sort((a, b) => `${a.lastName}${a.firstName}`.localeCompare(`${b.lastName}${b.firstName}`));
+}
+
+export async function listAllMembers() {
+  const all = await getAll('members');
+  return all.sort((a, b) => `${a.lastName}${a.firstName}`.localeCompare(`${b.lastName}${b.firstName}`));
+}
+
+export async function getNextMemberNumber() {
+  const current = (await kvGet('next_member_number')) ?? 1000;
+  const claimed = Number(current) + 1;
+  await kvSet('next_member_number', claimed);
+  return claimed;
+}
+
+export async function getMemberByNumber(num) {
+  await openDB();
+  const all = await getAll('members');
+  return all.find(m => String(m.memberNumber) === String(num)) || null;
+}
+
+export async function saveMember(member) {
+  if (!member.id) member.id = newId();
+  if (!member.created_at) member.created_at = new Date().toISOString();
+  if (!member.memberNumber) member.memberNumber = await getNextMemberNumber();
+  return mutate('members', member);
+}
+
+export async function deleteMember(id) { return deleteRecord('members', id); }
+
 // ── Attendees ─────────────────────────────────────────────────────────────────
 
 export async function listAttendees(eventId) {
-  return getAllByIndex('attendees', 'event_id', eventId);
+  return getAllByIndex('attendees', 'eventId', eventId);
 }
 
 export async function saveAttendee(attendee) {
@@ -200,10 +279,27 @@ export async function saveAttendee(attendee) {
 
 export async function deleteAttendee(id) { return deleteRecord('attendees', id); }
 
+/**
+ * Cascade-delete an attendee plus all their purchases and room assignments.
+ * Every deletion is queued for sync individually.
+ */
+export async function cascadeDeleteAttendee(attendeeId) {
+  // Delete all purchases belonging to this attendee
+  const purchases = await getPurchasesByAttendee(attendeeId);
+  for (const p of purchases) await deleteRecord('purchases', p.id);
+
+  // Delete all room occupant entries for this attendee
+  const occupants = await getOccupantsByAttendee(attendeeId);
+  for (const o of occupants) await deleteRecord('room_occupants', o.id);
+
+  // Delete the attendee record itself
+  await deleteRecord('attendees', attendeeId);
+}
+
 // ── Rooms ─────────────────────────────────────────────────────────────────────
 
 export async function listRooms(eventId) {
-  return getAllByIndex('rooms', 'event_id', eventId);
+  return getAllByIndex('rooms', 'eventId', eventId);
 }
 
 export async function saveRoom(room) {
@@ -217,11 +313,11 @@ export async function deleteRoom(id) { return deleteRecord('rooms', id); }
 // ── Room occupants ────────────────────────────────────────────────────────────
 
 export async function getOccupantsByRoom(roomId) {
-  return getAllByIndex('room_occupants', 'room_id', roomId);
+  return getAllByIndex('room_occupants', 'roomId', roomId);
 }
 
 export async function getOccupantsByAttendee(attendeeId) {
-  return getAllByIndex('room_occupants', 'attendee_id', attendeeId);
+  return getAllByIndex('room_occupants', 'attendeeId', attendeeId);
 }
 
 export async function saveOccupant(occ) {
@@ -235,11 +331,11 @@ export async function removeOccupant(id) { return deleteRecord('room_occupants',
 // ── Purchases ─────────────────────────────────────────────────────────────────
 
 export async function listPurchases(eventId) {
-  return getAllByIndex('purchases', 'event_id', eventId);
+  return getAllByIndex('purchases', 'eventId', eventId);
 }
 
 export async function getPurchasesByAttendee(attendeeId) {
-  return getAllByIndex('purchases', 'attendee_id', attendeeId);
+  return getAllByIndex('purchases', 'attendeeId', attendeeId);
 }
 
 export async function savePurchase(purchase) {
@@ -254,7 +350,12 @@ export async function deletePurchase(id) { return deleteRecord('purchases', id);
 // ── Prefab items ──────────────────────────────────────────────────────────────
 
 export async function listPrefabItems(eventId) {
-  return getAllByIndex('prefab_items', 'event_id', eventId);
+  return getAllByIndex('prefab_items', 'eventId', eventId);
+}
+
+export async function getPrefabItemByRoom(roomId) {
+  const results = await getAllByIndex('prefab_items', 'roomId', roomId);
+  return results[0] ?? null;
 }
 
 export async function savePrefabItem(item) {
@@ -265,6 +366,22 @@ export async function savePrefabItem(item) {
 
 export async function deletePrefabItem(id) { return deleteRecord('prefab_items', id); }
 
+// ── Remote merge (incoming from server poll) ─────────────────────────────────
+// Writes the record directly to IDB without adding to the sync queue.
+// Only applies the remote record if it is strictly newer than what is stored locally.
+export async function mergeRemoteRecord(storeName, record) {
+  await openDB();
+  const local = await getById(storeName, record.id);
+  if (!local || (record.updated_at && (!local.updated_at || record.updated_at > local.updated_at))) {
+    await put(storeName, { ...record, sync_status: 'synced' });
+  }
+}
+
+// Convenience: merge an array of remote records into one store.
+export async function mergeRemoteRecords(storeName, records) {
+  for (const r of records) await mergeRemoteRecord(storeName, r);
+}
+
 // ── Event totals (computed, not stored) ──────────────────────────────────────
 
 export async function computeEventTotals(eventId) {
@@ -273,12 +390,12 @@ export async function computeEventTotals(eventId) {
     listPurchases(eventId),
   ]);
 
-  const total     = attendees.length;
-  const checkedIn = attendees.filter(a => a.checked_in).length;
-  const ticketPaid = attendees.filter(a => a.ticket_paid).length;
-  const roomReq   = attendees.filter(a => a.room_requested).length;
-  const roomPaid  = attendees.filter(a => a.room_paid).length;
-  const purchaseTotal = purchases.reduce((sum, p) => sum + (Number(p.price) * Number(p.quantity || 1)), 0);
+  const total        = attendees.length;
+  const checkedIn    = attendees.filter(a => a.checkedIn).length;
+  const ticketPaid   = attendees.filter(a => a.ticketPaid).length;
+  const roomReq      = attendees.filter(a => a.roomRequested).length;
+  const roomPaid     = attendees.filter(a => a.roomPaid).length;
+  const purchaseTotal = purchases.reduce((sum, p) => sum + (Number(p.amount) * Number(p.quantity || 1)), 0);
   const purchaseCount = purchases.length;
 
   return { total, checkedIn, ticketPaid, roomReq, roomPaid, purchaseTotal, purchaseCount };

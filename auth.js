@@ -73,15 +73,23 @@ export async function clearToken() {
 export async function validateToken(token, server) {
   if (!navigator.onLine) return { offline: true, active: true };
   try {
-    const res = await fetch(
-      `${server.replace(/\/$/, '')}/license-status.php?token=${encodeURIComponent(token)}`
-    );
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    let res;
+    try {
+      res = await fetch(
+        `${server.replace(/\/$/, '')}/license-status.php?token=${encodeURIComponent(token)}`,
+        { signal: controller.signal }
+      );
+    } finally {
+      clearTimeout(timer);
+    }
     if (res.status === 401 || res.status === 403) return null;
     if (!res.ok) return { offline: true, active: true }; // 5xx → trust
     const data = await res.json();
     return data.active ? data : null;
   } catch {
-    return { offline: true, active: true }; // network error → trust
+    return { offline: true, active: true }; // network error or timeout → trust
   }
 }
 
@@ -122,7 +130,7 @@ export async function validateManualToken(token, server) {
  * @returns {object|null}  { token, server, status, fromWorship? } or null if login required
  */
 export async function ensureAuth({ onNeedLogin, onProgress } = {}) {
-  onProgress?.('Checking credentials…');
+  onProgress?.('Checking credentials…', 20);
 
   const server = await getServerUrl();
 
@@ -136,14 +144,14 @@ export async function ensureAuth({ onNeedLogin, onProgress } = {}) {
   }
 
   // 2. Try to inherit from Liturgia worship client
-  onProgress?.('Checking Liturgia login…');
+  onProgress?.('Pulling Liturgia license…', 60);
   const worshipData = await bridge()?.getWorshipToken?.();
   if (worshipData?.token) {
     const worshipServer = worshipData.server || server;
     const status = await validateToken(worshipData.token, worshipServer);
     if (status) {
       await storeToken(worshipData.token, worshipServer);
-      return { token: worshipData.token, server: worshipServer, status, fromWorship: true };
+      return { token: worshipData.token, server: worshipServer, status, fromWorship: true, darkTheme: worshipData.darkTheme ?? false };
     }
   }
 

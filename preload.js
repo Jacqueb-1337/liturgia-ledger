@@ -13,4 +13,12 @@ contextBridge.exposeInMainWorld('ledgerBridge', {
   onDeepLinkToken: (fn) => {
     ipcRenderer.on('deep-link:auth-token', (_event, data) => fn(data));
   },
+
+  // Splash screen progress reporting
+  splashProgress: (message, progress) => ipcRenderer.send('splash:progress', { message, progress }),
+  splashDone:     ()                  => ipcRenderer.send('splash:done'),
+
+  // Ledger settings (persistent config file)
+  getSettings: ()        => ipcRenderer.invoke('settings:get'),
+  setSettings: (patch)   => ipcRenderer.invoke('settings:set', patch),
 });

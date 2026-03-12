@@ -173,8 +173,17 @@ export function updateSyncPill(status, pendingCount) {
 
 // ── Search filter ──────────────────────────────────────────────────────────────
 
-export function filterList(list, query, fields) {
+export function filterList(list, query, fields, getExtra) {
   if (!query) return list;
-  const q = query.toLowerCase();
-  return list.filter(item => fields.some(f => (item[f] || '').toLowerCase().includes(q)));
+  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
+  return list.filter(item => {
+    const parts = fields.map(f => String(item[f] ?? '').toLowerCase());
+    if (getExtra) parts.push(String(getExtra(item) ?? '').toLowerCase());
+    const hay = parts.join(' ');
+    const hayDigits = hay.replace(/\D/g, '');
+    return tokens.every(t => {
+      const td = t.replace(/\D/g, '');
+      return hay.includes(t) || (td.length >= 2 && hayDigits.includes(td));
+    });
+  });
 }

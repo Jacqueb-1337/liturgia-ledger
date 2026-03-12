@@ -34,17 +34,16 @@ const state = {
 let _activeAttendeeId = null;
 
 // ── Screen routing ─────────────────────────────────────────────────────────────
-const SCREENS = {
-  events:          document.getElementById('screen-events'),
-  'event-dashboard': document.getElementById('screen-event-dashboard'),
-  churches:        document.getElementById('screen-churches'),
-  settings:        document.getElementById('screen-settings'),
-};
+const SCREEN_IDS = ['events', 'event-dashboard', 'churches', 'settings'];
 
 function navigate(screenId, ctx) {
-  for (const [id, el] of Object.entries(SCREENS)) el.classList.toggle('active', id === screenId);
+  for (const id of SCREEN_IDS) {
+    document.getElementById('screen-' + id)?.classList.toggle('active', id === screenId);
+  }
   setNavActive(screenId === 'event-dashboard' ? 'events' : screenId);
   updateBreadcrumb(screenId, ctx);
+  // Stop any active event polling when we leave the dashboard
+  if (screenId !== 'event-dashboard') Sync.stopEventPolling();
   if (screenId === 'events')           renderEventList();
   if (screenId === 'event-dashboard')  renderDashboard(ctx);
   if (screenId === 'churches')         renderChurches();
@@ -106,23 +105,38 @@ async function renderEventList() {
     return;
   }
   empty?.classList.add('hidden');
-  list.innerHTML = filtered.map(ev => `
+  list.innerHTML = filtered.map(ev => {
+    const isServer = ev.scope === 'server';
+    return `
     <div class="event-card" data-id="${ev.id}">
-      <div class="event-card-name">${ev.name}</div>
+      <div class="event-card-name">
+        ${ev.name}
+        <span class="scope-badge ${isServer ? 'server' : 'local'}">${isServer ? 'Server' : 'Local'}</span>
+      </div>
       <div class="event-card-meta">
         ${ev.location ? `<span>${ev.location}</span>` : ''}
         ${ev.startDate ? `<span>${fmtDateRange(ev.startDate, ev.endDate)}</span>` : ''}
       </div>
       <div class="event-card-actions">
         <button class="btn btn-sm ghost" data-action="edit-event" data-id="${ev.id}">Edit</button>
+        <button class="btn btn-sm ghost" data-action="clone-event" data-id="${ev.id}">Duplicate</button>
+        ${!isServer ? `<button class="btn btn-sm ghost" data-action="upload-event" data-id="${ev.id}">Upload to Server</button>` : ''}
         <button class="btn btn-sm danger" data-action="delete-event" data-id="${ev.id}">Delete</button>
         <button class="btn btn-sm primary" data-action="open-event" data-id="${ev.id}">Open</button>
       </div>
-    </div>
-  `).join('');
+    </div>`;
+  }).join('');
 }
 
 // ── SCREEN: Dashboard ─────────────────────────────────────────────────────────
+async function refreshDashboard() {
+  await loadEventData(currentEventId());
+  renderAttendeesTab();
+  renderRoomsTab();
+  renderPurchasesTab();
+  await refreshStats();
+}
+
 async function renderDashboard(ev) {
   state.currentEvent = ev;
   await loadEventData(ev.id);
@@ -130,6 +144,26 @@ async function renderDashboard(ev) {
   renderAttendeesTab();
   renderRoomsTab();
   renderPurchasesTab();
+
+  // Show scope badge in dashboard if present
+  const badge = document.getElementById('dashboard-scope-badge');
+  if (badge) {
+    const isServer = ev.scope === 'server';
+    badge.textContent = isServer ? 'Server Event' : 'Local Event';
+    badge.className = `scope-badge ${isServer ? 'server' : 'local'}`;
+    badge.classList.remove('hidden');
+  }
+
+  // Start live polling for server events
+  if (ev.scope === 'server') {
+    Sync.startEventPolling(ev.id, async () => {
+      await loadEventData(ev.id);
+      renderAttendeesTab();
+      renderRoomsTab();
+      renderPurchasesTab();
+      await refreshStats();
+    });
+  }
 }
 
 // ── Tab: Attendees ────────────────────────────────────────────────────────────
@@ -140,7 +174,7 @@ function getAttendeeChurch(a) {
 function renderAttendeesTab() {
   const q = document.getElementById('attendees-search')?.value || '';
   const churchFilter = document.getElementById('attendees-church-filter')?.value || '';
-  let list = filterList(state.attendees, q, ['firstName', 'lastName', 'email']);
+  let list = filterList(state.attendees, q, ['firstName', 'lastName', 'email', 'phone'], getAttendeeChurch);
   if (churchFilter) list = list.filter(a => a.churchId === churchFilter);
 
   // Church filter dropdown
@@ -162,17 +196,27 @@ function renderAttendeesTab() {
   }
   empty?.classList.add('hidden');
   tbody.innerHTML = list.map(a => `
-    <tr data-attendee-id="${a.id}">
-      <td>${a.firstName} ${a.lastName}</td>
+    <tr data-attendee-id="${a.id}"${a.isPlaceholder ? ' class="placeholder-row"' : ''}>
+      <td>
+        ${a.memberNumber ? `<span class="member-num-badge">#${a.memberNumber}</span> ` : ''}
+        ${a.firstName} ${a.lastName}
+        ${a.isPlaceholder ? '<span class="ph-badge">PH</span>' : ''}
+      </td>
       <td>${getAttendeeChurch(a)}</td>
-      <td>${paidBadge(a.ticketPaid)}</td>
-      <td>${roomBadge(a.roomRequested, a.roomPaid)}</td>
-      <td>${a.roomRequested ? paidBadge(a.roomPaid) : badge('N/A', 'grey')}</td>
+      <td>
+        <button class="badge-btn ${a.ticketPaid ? 'green' : 'yellow'}" data-action="toggle-ticket" data-id="${a.id}" title="Toggle ticket paid">
+          ${a.ticketPaid ? 'Paid' : 'Unpaid'}
+        </button>
+      </td>
+      <td>${a.roomRequested
+        ? `<button class="badge-btn ${a.roomPaid ? 'green' : 'yellow'}" data-action="toggle-room-paid" data-id="${a.id}" title="Toggle room paid">${a.roomPaid ? 'Room Paid' : 'Room Pending'}</button>`
+        : `<button class="badge-btn grey" data-action="toggle-room-req" data-id="${a.id}" title="Toggle room requested">No Room</button>`
+      }</td>
       <td>${checkedInBadge(a.checkedIn)}</td>
       <td class="row-actions">
-        <button class="btn btn-sm ghost" data-action="checkin" data-id="${a.id}" title="${a.checkedIn ? 'Undo check-in' : 'Check in'}">${a.checkedIn ? 'Undo' : 'Check In'}</button>
-        <button class="btn btn-sm ghost" data-action="assign-room" data-id="${a.id}" title="Assign room">Room</button>
-        <button class="btn btn-sm ghost" data-action="add-purchase-for" data-id="${a.id}" title="Add purchase">Purchase</button>
+        <button class="btn btn-sm ghost" data-action="checkin" data-id="${a.id}">${a.checkedIn ? 'Undo' : 'Check In'}</button>
+        <button class="btn btn-sm ghost" data-action="assign-room" data-id="${a.id}">Room</button>
+        <button class="btn btn-sm ghost" data-action="add-purchase-for" data-id="${a.id}">Purchase</button>
         <button class="btn btn-sm ghost" data-action="edit-attendee" data-id="${a.id}">Edit</button>
         <button class="btn btn-sm danger" data-action="delete-attendee" data-id="${a.id}">Delete</button>
       </td>
@@ -222,33 +266,145 @@ function getAttendeeName(id) {
   return a ? `${a.firstName} ${a.lastName}` : '';
 }
 
+// Groups collapsed by ID; all start expanded (empty set = none collapsed)
+const _collapsedPurchaseGroups = new Set();
+
 function renderPurchasesTab() {
   const tbody = document.getElementById('purchases-tbody');
   const empty = document.getElementById('purchases-empty');
   if (!tbody) return;
-  if (!state.purchases.length) {
+
+  const ev = state.currentEvent;
+  const ticketPrice = ev?.ticketPrice || 0;
+  const roomPrice   = ev?.roomPrice   || 0;
+
+  const generalPurchases = state.purchases.filter(p => !p.attendeeId);
+  const hasContent = state.attendees.length > 0 || generalPurchases.length > 0;
+
+  if (!hasContent) {
     tbody.innerHTML = '';
     empty?.classList.remove('hidden');
     return;
   }
   empty?.classList.add('hidden');
-  tbody.innerHTML = state.purchases.map(p => `
-    <tr>
-      <td>${p.attendeeId ? getAttendeeName(p.attendeeId) : badge('Event', 'blue')}</td>
-      <td>${p.item || ''}</td>
-      <td>${fmtCurrency(p.amount)}</td>
-      <td>${fmtDate(p.date)}</td>
-      <td class="row-actions">
-        <button class="btn btn-sm ghost" data-action="edit-purchase" data-id="${p.id}">Edit</button>
-        <button class="btn btn-sm danger" data-action="delete-purchase" data-id="${p.id}">Delete</button>
-      </td>
-    </tr>
-  `).join('');
+
+  const rows = [];
+
+  // ── One group per attendee ────────────────────────────────────────────────
+  for (const a of state.attendees) {
+    const gid = a.id;
+    const collapsed = _collapsedPurchaseGroups.has(gid);
+    const realPurchases = state.purchases.filter(p => p.attendeeId === a.id);
+
+    // Summary counts
+    let itemCount = 1; // always has a ticket
+    let unpaidCount = a.ticketPaid ? 0 : 1;
+    let totalAmount = ticketPrice;
+    if (a.roomRequested) {
+      itemCount++;
+      totalAmount += roomPrice;
+      if (!a.roomPaid) unpaidCount++;
+    }
+    for (const p of realPurchases) {
+      itemCount++;
+      totalAmount += (p.amount || 0) * (p.quantity || 1);
+      if (!p.paid) unpaidCount++;
+    }
+
+    rows.push(`
+      <tr class="purchase-group-hdr">
+        <td colspan="5">
+          <button class="expand-btn" data-action="toggle-group" data-id="${gid}" title="${collapsed ? 'Expand' : 'Collapse'}">${collapsed ? '&#9654;' : '&#9660;'}</button>
+          <span class="group-label">${a.firstName} ${a.lastName}</span>
+          <span class="group-meta">${itemCount} item${itemCount !== 1 ? 's' : ''} &middot; ${fmtCurrency(totalAmount)}${unpaidCount > 0 ? ` &middot; <span class="unpaid-highlight">${unpaidCount} unpaid</span>` : ''}</span>
+          <button class="btn btn-sm ghost group-add-btn" data-action="add-purchase-for" data-id="${gid}">+ Add</button>
+        </td>
+      </tr>`);
+
+    if (!collapsed) {
+      // Virtual: Ticket
+      rows.push(`
+      <tr class="purchase-sub-row">
+        <td class="sub-item">Ticket</td>
+        <td>${ticketPrice > 0 ? fmtCurrency(ticketPrice) : badge('&mdash;', 'grey')}</td>
+        <td><button class="badge-btn ${a.ticketPaid ? 'green' : 'yellow'}" data-action="toggle-ticket" data-id="${a.id}">${a.ticketPaid ? 'Paid' : 'Unpaid'}</button></td>
+        <td></td>
+        <td></td>
+      </tr>`);
+
+      // Virtual: Room (only when requested)
+      if (a.roomRequested) {
+        rows.push(`
+      <tr class="purchase-sub-row">
+        <td class="sub-item">Room</td>
+        <td>${roomPrice > 0 ? fmtCurrency(roomPrice) : badge('&mdash;', 'grey')}</td>
+        <td><button class="badge-btn ${a.roomPaid ? 'green' : 'yellow'}" data-action="toggle-room-paid" data-id="${a.id}">${a.roomPaid ? 'Paid' : 'Unpaid'}</button></td>
+        <td></td>
+        <td></td>
+      </tr>`);
+      }
+
+      // Real purchase rows
+      for (const p of realPurchases) {
+        rows.push(`
+      <tr class="purchase-sub-row">
+        <td class="sub-item">${p.item || ''}</td>
+        <td>${p.quantity && p.quantity > 1 ? `${p.quantity} &times; ` : ''}${fmtCurrency(p.amount)}</td>
+        <td><button class="badge-btn ${p.paid ? 'green' : 'yellow'}" data-action="toggle-purchase-paid" data-id="${p.id}">${p.paid ? 'Paid' : 'Unpaid'}</button></td>
+        <td>${fmtDate(p.date)}</td>
+        <td class="row-actions">
+          <button class="btn btn-sm ghost" data-action="edit-purchase" data-id="${p.id}">Edit</button>
+          <button class="btn btn-sm danger" data-action="delete-purchase" data-id="${p.id}">Delete</button>
+        </td>
+      </tr>`);
+      }
+    }
+  }
+
+  // ── General / event-level purchases ──────────────────────────────────────
+  if (generalPurchases.length) {
+    const gid = '__general__';
+    const collapsed = _collapsedPurchaseGroups.has(gid);
+    let totalAmount = 0, unpaidCount = 0;
+    for (const p of generalPurchases) {
+      totalAmount += (p.amount || 0) * (p.quantity || 1);
+      if (!p.paid) unpaidCount++;
+    }
+    rows.push(`
+      <tr class="purchase-group-hdr">
+        <td colspan="5">
+          <button class="expand-btn" data-action="toggle-group" data-id="${gid}">${collapsed ? '&#9654;' : '&#9660;'}</button>
+          <span class="group-label">General (Event)</span>
+          <span class="group-meta">${generalPurchases.length} item${generalPurchases.length !== 1 ? 's' : ''} &middot; ${fmtCurrency(totalAmount)}${unpaidCount > 0 ? ` &middot; <span class="unpaid-highlight">${unpaidCount} unpaid</span>` : ''}</span>
+          <button class="btn btn-sm ghost group-add-btn" data-action="add-purchase-general">+ Add</button>
+        </td>
+      </tr>`);
+    if (!collapsed) {
+      for (const p of generalPurchases) {
+        rows.push(`
+      <tr class="purchase-sub-row">
+        <td class="sub-item">${p.item || ''}</td>
+        <td>${p.quantity && p.quantity > 1 ? `${p.quantity} &times; ` : ''}${fmtCurrency(p.amount)}</td>
+        <td><button class="badge-btn ${p.paid ? 'green' : 'yellow'}" data-action="toggle-purchase-paid" data-id="${p.id}">${p.paid ? 'Paid' : 'Unpaid'}</button></td>
+        <td>${fmtDate(p.date)}</td>
+        <td class="row-actions">
+          <button class="btn btn-sm ghost" data-action="edit-purchase" data-id="${p.id}">Edit</button>
+          <button class="btn btn-sm danger" data-action="delete-purchase" data-id="${p.id}">Delete</button>
+        </td>
+      </tr>`);
+      }
+    }
+  }
+
+  tbody.innerHTML = rows.join('');
 }
 
 // ── SCREEN: Churches ──────────────────────────────────────────────────────────
 async function renderChurches() {
   state.churches = await DB.listChurches();
+  const allMembers = await DB.listAllMembers();
+  const memberCounts = {};
+  allMembers.forEach(m => { memberCounts[m.churchId] = (memberCounts[m.churchId] || 0) + 1; });
   const q = document.getElementById('churches-search')?.value || '';
   const filtered = filterList(state.churches, q, ['name', 'city', 'contact']);
   const tbody = document.getElementById('churches-tbody');
@@ -265,8 +421,9 @@ async function renderChurches() {
       <td>${c.name}</td>
       <td>${c.city || ''}</td>
       <td>${c.contact || ''}</td>
-      <td>–</td>
+      <td>${memberCounts[c.id] || 0}</td>
       <td class="row-actions">
+        <button class="btn btn-sm ghost" data-action="manage-members" data-id="${c.id}">Members</button>
         <button class="btn btn-sm ghost" data-action="edit-church" data-id="${c.id}">Edit</button>
         <button class="btn btn-sm danger" data-action="delete-church" data-id="${c.id}">Delete</button>
       </td>
@@ -331,6 +488,7 @@ function openEditEventModal(ev) {
 async function saveEvent() {
   const name = document.getElementById('event-name').value.trim();
   if (!name) { showToast('Event name is required', 'error'); return; }
+  const isNew = !document.getElementById('event-id').value;
   const ev = {
     id:          document.getElementById('event-id').value || DB.newId(),
     name,
@@ -342,6 +500,13 @@ async function saveEvent() {
     notes:       document.getElementById('event-notes').value.trim() || null,
   };
   await DB.saveEvent(ev);
+  // Auto-create ticket / room prefab items so the purchase picker is pre-populated
+  if (isNew) {
+    if (ev.ticketPrice > 0)
+      await DB.savePrefabItem({ id: DB.newId(), eventId: ev.id, name: 'Ticket', price: ev.ticketPrice });
+    if (ev.roomPrice > 0)
+      await DB.savePrefabItem({ id: DB.newId(), eventId: ev.id, name: 'Room', price: ev.roomPrice });
+  }
   closeModal('modal-event');
   showToast('Event saved', 'success');
   renderEventList();
@@ -352,6 +517,130 @@ async function deleteEvent(id) {
   if (!ok) return;
   await DB.deleteEvent(id);
   showToast('Event deleted');
+  renderEventList();
+}
+
+// ── Upload local event to server ──────────────────────────────────────────────
+async function promoteEventToServer(eventId) {
+  const ev = state.events.find(x => x.id === eventId);
+  if (!ev) return;
+  if (ev.scope === 'server') { showToast('Already a server event', 'info'); return; }
+
+  const ok = await confirmDialog('Upload this event and all its data to the server?');
+  if (!ok) return;
+
+  try {
+    const updated = { ...ev, scope: 'server' };
+    const [attendees, rooms, purchases, prefabItems] = await Promise.all([
+      DB.listAttendees(eventId),
+      DB.listRooms(eventId),
+      DB.listPurchases(eventId),
+      DB.listPrefabItems(eventId),
+    ]);
+    // Gather occupants across all rooms
+    const occupants = (await Promise.all(rooms.map(r => DB.getOccupantsByRoom(r.id)))).flat();
+    await Sync.uploadLocalEvent(updated, { attendees, rooms, occupants, purchases, prefabItems });
+    await DB.saveEvent(updated);
+    const idx = state.events.findIndex(x => x.id === eventId);
+    if (idx !== -1) state.events[idx] = updated;
+    renderEventList();
+    showToast('Event uploaded to server');
+  } catch (e) {
+    console.error('Upload failed', e);
+    showToast('Upload failed: ' + e.message, 'error');
+  }
+}
+
+// ── Pull server events ────────────────────────────────────────────────────────
+async function pullServerEvents() {
+  const btn = document.getElementById('btn-refresh-events');
+  if (btn) btn.disabled = true;
+  try {
+    const serverEvents = await Sync.fetchServerEvents();
+    await DB.mergeRemoteRecords('events', serverEvents);
+    state.events = await DB.listEvents();
+    renderEventList();
+    showToast(`${serverEvents.length} server event(s) refreshed`);
+  } catch (e) {
+    console.error('Pull server events failed', e);
+    showToast('Refresh failed: ' + e.message, 'error');
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+// ── Clone / duplicate event ───────────────────────────────────────────────────
+let _cloneSourceEvent = null;
+
+function openCloneEventModal(ev) {
+  _cloneSourceEvent = ev;
+  document.getElementById('clone-event-name').value  = ev.name + ' (Copy)';
+  document.getElementById('clone-event-start').value = '';
+  document.getElementById('clone-event-end').value   = '';
+  document.getElementById('clone-copy-attendees').checked  = true;
+  document.getElementById('clone-copy-prefabs').checked    = true;
+  document.getElementById('clone-copy-rooms').checked      = false;
+  openModal('modal-clone-event');
+  setTimeout(() => {
+    const n = document.getElementById('clone-event-name');
+    n.focus();
+    n.select();
+  }, 60);
+}
+
+async function confirmCloneEvent() {
+  const name = document.getElementById('clone-event-name').value.trim();
+  if (!name) { showToast('Event name is required', 'error'); return; }
+  const src = _cloneSourceEvent;
+  const newEventId = DB.newId();
+  const newEvent = {
+    ...src,
+    id:        newEventId,
+    name,
+    startDate: document.getElementById('clone-event-start').value || null,
+    endDate:   document.getElementById('clone-event-end').value   || null,
+  };
+  await DB.saveEvent(newEvent);
+
+  const copyAttendees = document.getElementById('clone-copy-attendees').checked;
+  const copyPrefabs   = document.getElementById('clone-copy-prefabs').checked;
+  const copyRooms     = document.getElementById('clone-copy-rooms').checked;
+
+  // Always load source data in parallel
+  const [srcAttendees, srcPrefabs, srcRooms] = await Promise.all([
+    copyAttendees || copyRooms ? DB.listAttendees(src.id) : Promise.resolve([]),
+    copyPrefabs   ? DB.listPrefabItems(src.id) : Promise.resolve([]),
+    copyRooms     ? DB.listRooms(src.id)       : Promise.resolve([]),
+  ]);
+
+  if (copyAttendees) {
+    for (const a of srcAttendees) {
+      await DB.saveAttendee({
+        ...a,
+        id:            DB.newId(),
+        eventId:       newEventId,
+        ticketPaid:    false,
+        roomPaid:      false,
+        checkedIn:     false,
+      });
+    }
+  }
+
+  if (copyPrefabs) {
+    for (const p of srcPrefabs) {
+      await DB.savePrefabItem({ ...p, id: DB.newId(), eventId: newEventId });
+    }
+  }
+
+  if (copyRooms) {
+    for (const r of srcRooms) {
+      await DB.saveRoom({ ...r, id: DB.newId(), eventId: newEventId });
+    }
+  }
+
+  closeModal('modal-clone-event');
+  const count = (copyAttendees ? srcAttendees.length : 0) + (copyPrefabs ? srcPrefabs.length : 0) + (copyRooms ? srcRooms.length : 0);
+  showToast(`Event duplicated with ${count} records copied`, 'success');
   renderEventList();
 }
 
@@ -395,7 +684,9 @@ async function saveChurch() {
   await DB.saveChurch(c);
   closeModal('modal-church');
   showToast('Church saved', 'success');
+  state.churches = await DB.listChurches();
   renderChurches();
+  Sync.syncNow();
 }
 
 async function deleteChurch(id) {
@@ -404,6 +695,127 @@ async function deleteChurch(id) {
   await DB.deleteChurch(id);
   showToast('Church deleted');
   renderChurches();
+}
+
+// ── Members CRUD ─────────────────────────────────────────────────────────────
+let _membersChurchId = null;
+
+async function openMembersModal(churchId) {
+  const church = state.churches.find(c => c.id === churchId);
+  if (!church) return;
+  _membersChurchId = churchId;
+  document.getElementById('modal-church-members-title').textContent = `Members — ${church.name}`;
+  document.getElementById('members-church-id').value = churchId;
+  document.getElementById('members-search').value = '';
+  closeMemberAddForm();
+  await renderMemberList('');
+  openModal('modal-church-members');
+}
+
+function closeMemberAddForm() {
+  document.getElementById('member-add-form').classList.add('hidden');
+  document.getElementById('member-id').value    = '';
+  document.getElementById('member-first').value = '';
+  document.getElementById('member-last').value  = '';
+  document.getElementById('member-email').value = '';
+  document.getElementById('member-phone').value = '';
+  const mnRow = document.getElementById('member-number-row');
+  if (mnRow) mnRow.classList.add('hidden');
+}
+
+async function renderMemberList(query) {
+  const members = await DB.listMembers(_membersChurchId);
+  const q = (query || '').toLowerCase();
+  const filtered = filterList(members, q, ['memberNumber', 'firstName', 'lastName', 'email', 'phone']);
+  const list  = document.getElementById('member-list');
+  const empty = document.getElementById('members-empty');
+  if (!list) return;
+  if (!filtered.length) {
+    list.innerHTML = '';
+    empty?.classList.remove('hidden');
+    return;
+  }
+  empty?.classList.add('hidden');
+  list.innerHTML = filtered.map(m => `
+    <div class="member-row">
+      <div class="member-info">
+        <div class="member-name">
+          ${m.memberNumber ? `<span class="member-num-badge">#${m.memberNumber}</span> ` : ''}${m.firstName} ${m.lastName}
+        </div>
+        <div class="member-meta">${[m.email, m.phone].filter(Boolean).join(' · ')}</div>
+      </div>
+      <div class="member-row-actions">
+        <button class="btn btn-sm ghost" data-action="edit-member" data-id="${m.id}">Edit</button>
+        <button class="btn btn-sm danger" data-action="delete-member" data-id="${m.id}">Remove</button>
+      </div>
+    </div>
+  `).join('');
+}
+
+async function saveMemberFromModal() {
+  const first = document.getElementById('member-first').value.trim();
+  const last  = document.getElementById('member-last').value.trim();
+  if (!first || !last) { showToast('First and last name are required', 'error'); return; }
+  const isNew = !document.getElementById('member-id').value;
+  // Duplicate check for new members
+  if (isNew) {
+    const existing = await DB.listMembers(_membersChurchId);
+    const dupe = existing.find(
+      m => m.firstName?.toLowerCase() === first.toLowerCase() &&
+           m.lastName?.toLowerCase()  === last.toLowerCase()
+    );
+    if (dupe) {
+      const ok = await confirmDialog(`A member named "${first} ${last}" already exists in this church. Save anyway?`);
+      if (!ok) return;
+    }
+  }
+  const member = {
+    id:        document.getElementById('member-id').value || DB.newId(),
+    churchId:  _membersChurchId,
+    firstName: first,
+    lastName:  last,
+    email:     document.getElementById('member-email').value.trim() || null,
+    phone:     document.getElementById('member-phone').value.trim() || null,
+  };
+  await DB.saveMember(member);
+  closeMemberAddForm();
+  state._allMembers = null; // invalidate cache
+  await renderMemberList(document.getElementById('members-search').value);
+  await renderChurches();
+  showToast('Member saved', 'success');
+  Sync.syncNow();
+}
+
+async function editMemberInModal(memberId) {
+  const members = await DB.listMembers(_membersChurchId);
+  const m = members.find(x => x.id === memberId);
+  if (!m) return;
+  document.getElementById('member-id').value    = m.id;
+  document.getElementById('member-first').value = m.firstName || '';
+  document.getElementById('member-last').value  = m.lastName  || '';
+  document.getElementById('member-email').value = m.email     || '';
+  document.getElementById('member-phone').value = m.phone     || '';
+  const mnRow = document.getElementById('member-number-row');
+  if (mnRow) {
+    if (m.memberNumber) {
+      document.getElementById('member-number-display').textContent = `#${m.memberNumber}`;
+      mnRow.classList.remove('hidden');
+    } else {
+      mnRow.classList.add('hidden');
+    }
+  }
+  document.getElementById('member-add-form').classList.remove('hidden');
+  document.getElementById('member-first').focus();
+}
+
+async function deleteMemberFromModal(memberId) {
+  const ok = await confirmDialog('Remove this member from the church roster?', { dangerous: true });
+  if (!ok) return;
+  await DB.deleteMember(memberId);
+  state._allMembers = null;
+  await renderMemberList(document.getElementById('members-search').value);
+  await renderChurches();
+  showToast('Member removed');
 }
 
 // ── Attendee CRUD ─────────────────────────────────────────────────────────────
@@ -419,12 +831,15 @@ let _attendeeModalToggles = {};
 
 function openNewAttendeeModal() {
   document.getElementById('modal-attendee-title').textContent = 'Add Attendee';
-  document.getElementById('attendee-id').value        = '';
-  document.getElementById('attendee-first').value     = '';
-  document.getElementById('attendee-last').value      = '';
-  document.getElementById('attendee-email').value     = '';
-  document.getElementById('attendee-phone').value     = '';
-  document.getElementById('attendee-notes').value     = '';
+  document.getElementById('attendee-id').value          = '';
+  document.getElementById('attendee-member-id').value   = '';
+  document.getElementById('attendee-first').value       = '';
+  document.getElementById('attendee-last').value        = '';
+  document.getElementById('attendee-email').value       = '';
+  document.getElementById('attendee-phone').value       = '';
+  document.getElementById('attendee-notes').value       = '';
+  document.getElementById('attendee-member-num-row').classList.add('hidden');
+  document.getElementById('attendee-placeholder-notice').classList.add('hidden');
   populateChurchSelect('attendee-church', null);
   _attendeeModalToggles = {
     ticket:   makeToggle(document.getElementById('attendee-toggle-ticket'),    false, () => {}),
@@ -432,17 +847,29 @@ function openNewAttendeeModal() {
     roomPaid: makeToggle(document.getElementById('attendee-toggle-room-paid'), false, () => {}),
     checkedIn:makeToggle(document.getElementById('attendee-toggle-checkedin'), false, () => {}),
   };
+  switchAttendeeTab('manual');
   openModal('modal-attendee');
 }
 
 function openEditAttendeeModal(a) {
-  document.getElementById('modal-attendee-title').textContent = 'Edit Attendee';
-  document.getElementById('attendee-id').value        = a.id;
-  document.getElementById('attendee-first').value     = a.firstName || '';
-  document.getElementById('attendee-last').value      = a.lastName || '';
-  document.getElementById('attendee-email').value     = a.email || '';
-  document.getElementById('attendee-phone').value     = a.phone || '';
-  document.getElementById('attendee-notes').value     = a.notes || '';
+  document.getElementById('modal-attendee-title').textContent = a.isPlaceholder ? 'Update Placeholder' : 'Edit Attendee';
+  document.getElementById('attendee-id').value          = a.id;
+  document.getElementById('attendee-member-id').value   = a.memberId || '';
+  document.getElementById('attendee-first').value       = a.isPlaceholder ? '' : (a.firstName || '');
+  document.getElementById('attendee-last').value        = a.isPlaceholder ? '' : (a.lastName  || '');
+  document.getElementById('attendee-email').value       = a.email || '';
+  document.getElementById('attendee-phone').value       = a.phone || '';
+  document.getElementById('attendee-notes').value       = a.notes || '';
+  // Member number display
+  const mnRow = document.getElementById('attendee-member-num-row');
+  if (a.memberNumber && !a.isPlaceholder) {
+    document.getElementById('attendee-member-num-display').textContent = `#${a.memberNumber}`;
+    mnRow.classList.remove('hidden');
+  } else {
+    mnRow.classList.add('hidden');
+  }
+  // Placeholder resolution notice
+  document.getElementById('attendee-placeholder-notice').classList.toggle('hidden', !a.isPlaceholder);
   populateChurchSelect('attendee-church', a.churchId);
   _attendeeModalToggles = {
     ticket:   makeToggle(document.getElementById('attendee-toggle-ticket'),    !!a.ticketPaid,    () => {}),
@@ -450,16 +877,82 @@ function openEditAttendeeModal(a) {
     roomPaid: makeToggle(document.getElementById('attendee-toggle-room-paid'), !!a.roomPaid,      () => {}),
     checkedIn:makeToggle(document.getElementById('attendee-toggle-checkedin'), !!a.checkedIn,     () => {}),
   };
+  switchAttendeeTab('manual');
   openModal('modal-attendee');
+}
+
+// ── Attendee modal tabs ──────────────────────────────────────────────────────────
+function switchAttendeeTab(name) {
+  document.querySelectorAll('[data-atab]').forEach(b => b.classList.toggle('active', b.dataset.atab === name));
+  document.getElementById('atab-manual')?.classList.toggle('hidden', name !== 'manual');
+  document.getElementById('atab-from-members')?.classList.toggle('hidden', name !== 'from-members');
+}
+
+async function renderAttendeeFromMembersList(query) {
+  if (!state._allMembers) state._allMembers = await DB.listAllMembers();
+  const q = (query || '').toLowerCase();
+  const filtered = filterList(
+    state._allMembers, q,
+    ['memberNumber', 'firstName', 'lastName', 'email', 'phone'],
+    m => state.churches.find(x => x.id === m.churchId)?.name || ''
+  );
+  const el = document.getElementById('attendee-member-list');
+  if (!el) return;
+  if (!filtered.length) {
+    el.innerHTML = '<p class="empty-text" style="margin:12px 0;">No members found.</p>';
+    return;
+  }
+  el.innerHTML = filtered.map(m => {
+    const c = state.churches.find(x => x.id === m.churchId);
+    return `
+      <div class="member-select-row">
+        <div class="member-select-info">
+          <div class="member-name">
+            ${m.memberNumber ? `<span class="member-num-badge">#${m.memberNumber}</span> ` : ''}${m.firstName} ${m.lastName}
+          </div>
+          ${c ? `<div class="member-church">${c.name}</div>` : ''}
+        </div>
+        <button class="btn btn-sm ghost" data-action="select-member" data-member-id="${m.id}">Select</button>
+      </div>
+    `;
+  }).join('');
+}
+
+function selectMemberForAttendee(memberId) {
+  const m = (state._allMembers || []).find(x => x.id === memberId);
+  if (!m) return;
+  document.getElementById('attendee-first').value      = m.firstName || '';
+  document.getElementById('attendee-last').value       = m.lastName  || '';
+  document.getElementById('attendee-email').value      = m.email     || '';
+  document.getElementById('attendee-phone').value      = m.phone     || '';
+  document.getElementById('attendee-member-id').value  = m.id;
+  const sel = document.getElementById('attendee-church');
+  if (sel && m.churchId) sel.value = m.churchId;
+  switchAttendeeTab('manual');
 }
 
 async function saveAttendee() {
   const first = document.getElementById('attendee-first').value.trim();
   const last  = document.getElementById('attendee-last').value.trim();
   if (!first || !last) { showToast('First and last name are required', 'error'); return; }
+
+  const isEdit     = !!document.getElementById('attendee-id').value;
+  const existingA  = isEdit ? state.attendees.find(x => x.id === document.getElementById('attendee-id').value) : null;
+
+  // Duplicate name check for new (non-placeholder) entries
+  if (!isEdit) {
+    const nameLow = `${first} ${last}`.toLowerCase();
+    const dupe = state.attendees.find(x => !x.isPlaceholder && `${x.firstName} ${x.lastName}`.toLowerCase() === nameLow);
+    if (dupe) {
+      const ok = await confirmDialog(`An attendee named "${first} ${last}" is already in this event. Add anyway?`);
+      if (!ok) return;
+    }
+  }
+
   const a = {
     id:           document.getElementById('attendee-id').value || DB.newId(),
     eventId:      currentEventId(),
+    memberId:     document.getElementById('attendee-member-id').value || null,
     firstName:    first,
     lastName:     last,
     churchId:     document.getElementById('attendee-church').value || null,
@@ -470,32 +963,98 @@ async function saveAttendee() {
     roomRequested:_attendeeModalToggles.room?.get()      || false,
     roomPaid:     _attendeeModalToggles.roomPaid?.get()  || false,
     checkedIn:    _attendeeModalToggles.checkedIn?.get() || false,
+    isPlaceholder: false, // saving real data always clears placeholder flag
   };
+  // Preserve memberNumber from the existing record if not being changed
+  if (existingA?.memberNumber) a.memberNumber = existingA.memberNumber;
+
   await DB.saveAttendee(a);
+
+  // If a church is chosen, upsert this person as a member of that church.
+  if (a.churchId && a.firstName && a.lastName) {
+    let memberId = a.memberId;
+    if (!memberId) {
+      const churchMembers = await DB.listMembers(a.churchId);
+      const match = churchMembers.find(
+        m => m.firstName?.toLowerCase() === a.firstName.toLowerCase() &&
+             m.lastName?.toLowerCase()  === a.lastName.toLowerCase()
+      );
+      memberId = match?.id || null;
+    }
+    // Load existing member record to preserve memberNumber and other fields
+    const existingMember = memberId ? (await DB.getById('members', memberId)) : null;
+    const member = {
+      ...(existingMember || {}),
+      id:        memberId || DB.newId(),
+      churchId:  a.churchId,
+      firstName: a.firstName,
+      lastName:  a.lastName,
+      email:     a.email  || null,
+      phone:     a.phone  || null,
+    };
+    const savedMember = await DB.saveMember(member);
+    // Back-link and copy memberNumber
+    if (!a.memberId || !a.memberNumber) {
+      await DB.saveAttendee({ ...a, memberId: savedMember.id, memberNumber: savedMember.memberNumber });
+    }
+  }
+
   closeModal('modal-attendee');
   showToast('Attendee saved', 'success');
   state.attendees = await DB.listAttendees(currentEventId());
   renderAttendeesTab();
   refreshStats();
+  Sync.syncNow();
 }
 
 async function deleteAttendee(id) {
-  const ok = await confirmDialog('Remove this attendee?', { dangerous: true });
+  const ok = await confirmDialog('Remove this attendee? Their purchases and room assignment will also be deleted.', { dangerous: true });
   if (!ok) return;
-  await DB.deleteAttendee(id);
-  state.attendees = await DB.listAttendees(currentEventId());
+  await DB.cascadeDeleteAttendee(id);
+  const eid = currentEventId();
+  state.attendees  = await DB.listAttendees(eid);
+  state.purchases  = await DB.listPurchases(eid);
+  const groups     = await Promise.all(state.rooms.map(r => DB.getOccupantsByRoom(r.id)));
+  state.occupants  = groups.flat();
   renderAttendeesTab();
+  renderPurchasesTab();
+  renderRoomsTab();
   refreshStats();
   showToast('Attendee removed');
+  Sync.syncNow();
 }
 
 async function toggleCheckin(id) {
   const a = state.attendees.find(x => x.id === id);
   if (!a) return;
-  await DB.saveAttendee({ ...a, checkedIn: !a.checkedIn });
-  state.attendees = await DB.listAttendees(currentEventId());
+  const newVal = !a.checkedIn;
+  await DB.enqueuePatch('attendees', id, { checkedIn: newVal });
+  a.checkedIn = newVal;  // optimistic local update
   renderAttendeesTab();
   refreshStats();
+  Sync.syncNow();
+}
+
+async function toggleAttendeePaid(id, field) {
+  const a = state.attendees.find(x => x.id === id);
+  if (!a) return;
+  const newVal = !a[field];
+  await DB.enqueuePatch('attendees', id, { [field]: newVal });
+  a[field] = newVal;  // optimistic local update
+  renderAttendeesTab();
+  refreshStats();
+  Sync.syncNow();
+}
+
+async function togglePurchasePaid(id) {
+  const p = state.purchases.find(x => x.id === id);
+  if (!p) return;
+  const newVal = !p.paid;
+  await DB.enqueuePatch('purchases', id, { paid: newVal });
+  p.paid = newVal;  // optimistic local update
+  renderPurchasesTab();
+  refreshStats();
+  Sync.syncNow();
 }
 
 // ── Room CRUD ─────────────────────────────────────────────────────────────────
@@ -505,6 +1064,7 @@ function openNewRoomModal() {
   document.getElementById('room-name').value     = '';
   document.getElementById('room-capacity').value = '';
   document.getElementById('room-type').value     = '';
+  document.getElementById('room-price').value    = '';
   document.getElementById('room-notes').value    = '';
   openModal('modal-room');
 }
@@ -515,6 +1075,7 @@ function openEditRoomModal(r) {
   document.getElementById('room-name').value     = r.name || '';
   document.getElementById('room-capacity').value = r.capacity || '';
   document.getElementById('room-type').value     = r.type || '';
+  document.getElementById('room-price').value    = r.price != null ? r.price : '';
   document.getElementById('room-notes').value    = r.notes || '';
   openModal('modal-room');
 }
@@ -522,19 +1083,37 @@ function openEditRoomModal(r) {
 async function saveRoom() {
   const name = document.getElementById('room-name').value.trim();
   if (!name) { showToast('Room name is required', 'error'); return; }
+  const price = parseFloat(document.getElementById('room-price').value) || 0;
   const r = {
     id:       document.getElementById('room-id').value || DB.newId(),
     eventId:  currentEventId(),
     name,
+    price,
     capacity: parseInt(document.getElementById('room-capacity').value) || null,
     type:     document.getElementById('room-type').value.trim() || null,
     notes:    document.getElementById('room-notes').value.trim() || null,
   };
   await DB.saveRoom(r);
+
+  // Keep a prefab item in sync with this room so it can be selected as a purchase product.
+  // Look up by roomId first (handles renames correctly), fall back to name scan.
+  const existingByRoom = await DB.getPrefabItemByRoom(r.id);
+  const prefab = {
+    id:      existingByRoom?.id || DB.newId(),
+    eventId: currentEventId(),
+    roomId:  r.id,
+    name,
+    price,
+  };
+  await DB.savePrefabItem(prefab);
+
   closeModal('modal-room');
   showToast('Room saved', 'success');
-  state.rooms = await DB.listRooms(currentEventId());
+  state.rooms        = await DB.listRooms(currentEventId());
+  state.prefabItems  = await DB.listPrefabItems(currentEventId());
   renderRoomsTab();
+  renderPrefabTable?.();
+  Sync.syncNow();
 }
 
 async function deleteRoom(id) {
@@ -601,13 +1180,18 @@ function populateAttendeeSelect(selectId, selectedId) {
     state.attendees.map(a => `<option value="${a.id}" ${a.id === selectedId ? 'selected' : ''}>${a.firstName} ${a.lastName}</option>`).join('');
 }
 
+// inline toggle for the purchase modal
+let _purchasePaidToggle = null;
+
 function openNewPurchaseModal(attendeeId) {
   document.getElementById('modal-purchase-title').textContent = 'Add Purchase';
-  document.getElementById('purchase-id').value     = '';
-  document.getElementById('purchase-item').value   = '';
-  document.getElementById('purchase-amount').value = '';
-  document.getElementById('purchase-date').value   = new Date().toISOString().slice(0, 10);
-  document.getElementById('purchase-notes').value  = '';
+  document.getElementById('purchase-id').value      = '';
+  document.getElementById('purchase-item').value    = '';
+  document.getElementById('purchase-amount').value  = '';
+  document.getElementById('purchase-quantity').value = '1';
+  document.getElementById('purchase-date').value    = new Date().toISOString().slice(0, 10);
+  document.getElementById('purchase-notes').value   = '';
+  _purchasePaidToggle = makeToggle(document.getElementById('purchase-toggle-paid'), false, () => {});
   populateAttendeeSelect('purchase-attendee', attendeeId || null);
   populatePrefabPicker();
   openModal('modal-purchase');
@@ -615,11 +1199,13 @@ function openNewPurchaseModal(attendeeId) {
 
 function openEditPurchaseModal(p) {
   document.getElementById('modal-purchase-title').textContent = 'Edit Purchase';
-  document.getElementById('purchase-id').value     = p.id;
-  document.getElementById('purchase-item').value   = p.item || '';
-  document.getElementById('purchase-amount').value = p.amount != null ? p.amount : '';
-  document.getElementById('purchase-date').value   = p.date || '';
-  document.getElementById('purchase-notes').value  = p.notes || '';
+  document.getElementById('purchase-id').value      = p.id;
+  document.getElementById('purchase-item').value    = p.item || '';
+  document.getElementById('purchase-amount').value  = p.amount != null ? p.amount : '';
+  document.getElementById('purchase-quantity').value = p.quantity || 1;
+  document.getElementById('purchase-date').value    = p.date || '';
+  document.getElementById('purchase-notes').value   = p.notes || '';
+  _purchasePaidToggle = makeToggle(document.getElementById('purchase-toggle-paid'), !!p.paid, () => {});
   populateAttendeeSelect('purchase-attendee', p.attendeeId);
   populatePrefabPicker();
   openModal('modal-purchase');
@@ -634,6 +1220,8 @@ async function savePurchase() {
     attendeeId: document.getElementById('purchase-attendee').value || null,
     item:       document.getElementById('purchase-item').value.trim() || null,
     amount,
+    quantity:   parseInt(document.getElementById('purchase-quantity').value, 10) || 1,
+    paid:       _purchasePaidToggle?.get() || false,
     date:       document.getElementById('purchase-date').value || null,
     notes:      document.getElementById('purchase-notes').value.trim() || null,
   };
@@ -643,6 +1231,7 @@ async function savePurchase() {
   state.purchases = await DB.listPurchases(currentEventId());
   renderPurchasesTab();
   refreshStats();
+  Sync.syncNow();
 }
 
 async function deletePurchase(id) {
@@ -701,6 +1290,7 @@ async function savePrefabItem() {
   showToast('Item saved', 'success');
   state.prefabItems = await DB.listPrefabItems(currentEventId());
   renderPrefabTable();
+  Sync.syncNow();
 }
 
 async function deletePrefabItem(id) {
@@ -737,8 +1327,215 @@ async function doExportCSV() {
 
 // ── Dark mode ─────────────────────────────────────────────────────────────────
 async function applyDarkMode(on) {
+  document.documentElement.classList.toggle('dark-theme', on);
   document.body.classList.toggle('dark-theme', on);
-  await DB.kvSet('dark_mode', on ? '1' : '0');
+  localStorage.setItem('dark_mode', on ? '1' : '0');
+  try { await DB.kvSet('dark_mode', on ? '1' : '0'); } catch { /* DB may not be ready */ }
+}
+
+// ── Bulk add attendees from church members ───────────────────────────────────────
+let _bulkMembersByChurch = {};
+let _bulkExistingMemberIds = new Set();
+let _bulkToggles = {};
+
+async function openBulkAddModal() {
+  const allMembers = await DB.listAllMembers();
+  _bulkMembersByChurch = {};
+  allMembers.forEach(m => {
+    if (!_bulkMembersByChurch[m.churchId]) _bulkMembersByChurch[m.churchId] = [];
+    _bulkMembersByChurch[m.churchId].push(m);
+  });
+  const withMembers = state.churches.filter(c => (_bulkMembersByChurch[c.id] || []).length > 0);
+  if (!withMembers.length) {
+    showToast('No church members found. Add members to a church first.', 'info', 5000);
+    return;
+  }
+  const existing = await DB.listAttendees(currentEventId());
+  _bulkExistingMemberIds = new Set(existing.filter(a => a.memberId).map(a => a.memberId));
+  const list = document.getElementById('bulk-church-list');
+  list.innerHTML = withMembers.map(c => {
+    const count = (_bulkMembersByChurch[c.id] || []).length;
+    return `
+      <label class="bulk-check-row">
+        <input type="checkbox" class="bulk-church-check" data-church-id="${c.id}" />
+        <span class="bulk-church-name">${c.name}</span>
+        <span class="bulk-church-count">${count} member${count !== 1 ? 's' : ''}</span>
+      </label>
+    `;
+  }).join('');
+  _bulkToggles = {
+    ticket: makeToggle(document.getElementById('bulk-ticket-paid'), false, () => {}),
+    room:   makeToggle(document.getElementById('bulk-room-req'),    false, () => {}),
+  };
+  document.getElementById('bulk-select-all').checked = false;
+  document.getElementById('btn-confirm-bulk-add').textContent = 'Add Attendees';
+  updateBulkPreview();
+  openModal('modal-bulk-attendees');
+}
+
+function getCheckedChurchIds() {
+  return Array.from(document.querySelectorAll('.bulk-church-check:checked')).map(cb => cb.dataset.churchId);
+}
+
+function updateBulkPreview() {
+  const selected = getCheckedChurchIds();
+  let total = 0, alreadyIn = 0;
+  selected.forEach(cid => {
+    (_bulkMembersByChurch[cid] || []).forEach(m => {
+      total++;
+      if (_bulkExistingMemberIds.has(m.id)) alreadyIn++;
+    });
+  });
+  const toAdd = total - alreadyIn;
+  const el = document.getElementById('bulk-preview');
+  if (el) el.textContent = selected.length === 0
+    ? 'Select churches above'
+    : `${toAdd} member${toAdd !== 1 ? 's' : ''} will be added${alreadyIn > 0 ? ` (${alreadyIn} already in event)` : ''}`;
+  const btn = document.getElementById('btn-confirm-bulk-add');
+  if (btn) btn.textContent = toAdd > 0 ? `Add ${toAdd} Attendee${toAdd !== 1 ? 's' : ''}` : 'No new attendees';
+}
+
+async function confirmBulkAdd() {
+  const selected  = getCheckedChurchIds();
+  const eventId   = currentEventId();
+  const ticketPaid    = _bulkToggles.ticket?.get() || false;
+  const roomRequested = _bulkToggles.room?.get()   || false;
+  let added = 0;
+  for (const cid of selected) {
+    for (const m of (_bulkMembersByChurch[cid] || [])) {
+      if (_bulkExistingMemberIds.has(m.id)) continue;
+      await DB.saveAttendee({
+        id: DB.newId(), eventId, memberId: m.id,
+        firstName: m.firstName, lastName: m.lastName,
+        email: m.email || null, phone: m.phone || null,
+        churchId: m.churchId, ticketPaid, roomRequested,
+        roomPaid: false, checkedIn: false,
+      });
+      added++;
+    }
+  }
+  closeModal('modal-bulk-attendees');
+  if (added > 0) {
+    showToast(`${added} attendee${added !== 1 ? 's' : ''} added`, 'success');
+    state.attendees = await DB.listAttendees(eventId);
+    renderAttendeesTab();
+    refreshStats();
+  } else {
+    showToast('No new attendees to add', 'info');
+  }
+}
+
+// ── Barcode / ID scan check-in ────────────────────────────────────────────────
+async function handleScanCheckin(query) {
+  query = query.trim();
+  if (!query) return;
+  const norm = query.toLowerCase();
+
+  // 1. Match existing attendee in this event by memberNumber, id, or full name
+  let attendee = state.attendees.find(a =>
+    (a.memberNumber && String(a.memberNumber) === query) ||
+    a.id === query ||
+    `${a.firstName} ${a.lastName}`.toLowerCase() === norm
+  );
+
+  if (attendee) {
+    if (!attendee.checkedIn) {
+      await DB.enqueuePatch('attendees', attendee.id, { checkedIn: true });
+      attendee.checkedIn = true;
+      renderAttendeesTab();
+      await refreshStats();
+      Sync.syncNow();
+      showToast(`Checked in: ${attendee.firstName} ${attendee.lastName}`, 'success');
+    } else {
+      showToast(`${attendee.firstName} ${attendee.lastName} is already checked in`, 'info');
+    }
+    return;
+  }
+
+  // 2. Look up a member by memberNumber and add them to the event
+  const member = await DB.getMemberByNumber(query);
+  if (member) {
+    const a = {
+      id: DB.newId(), eventId: currentEventId(),
+      memberId: member.id, memberNumber: member.memberNumber,
+      firstName: member.firstName, lastName: member.lastName,
+      email: member.email || null, phone: member.phone || null,
+      churchId: member.churchId || null,
+      ticketPaid: false, roomRequested: false, roomPaid: false, checkedIn: true,
+      isPlaceholder: false,
+    };
+    await DB.saveAttendee(a);
+    state.attendees = await DB.listAttendees(currentEventId());
+    renderAttendeesTab();
+    await refreshStats();
+    Sync.syncNow();
+    showToast(`Added and checked in: ${member.firstName} ${member.lastName}`, 'success');
+    return;
+  }
+
+  showToast(`No match found for "${query}"`, 'error');
+}
+
+// ── Placeholder attendees ─────────────────────────────────────────────────────
+let _placeholderToggles = {};
+
+function openPlaceholderModal() {
+  const sel = document.getElementById('placeholder-church');
+  sel.innerHTML = '<option value="">-- No church --</option>' +
+    state.churches.map(c => `<option value="${c.id}">${c.name}</option>`).join('');
+  document.getElementById('placeholder-count').value = '1';
+  _placeholderToggles = {
+    ticket: makeToggle(document.getElementById('placeholder-toggle-ticket'), false, () => {}),
+    room:   makeToggle(document.getElementById('placeholder-toggle-room'),   false, () => {}),
+  };
+  openModal('modal-placeholder');
+}
+
+async function confirmAddPlaceholders() {
+  const count   = Math.max(1, Math.min(50, parseInt(document.getElementById('placeholder-count').value, 10) || 1));
+  const churchId = document.getElementById('placeholder-church').value || null;
+  const ticketPaid    = _placeholderToggles.ticket?.get() || false;
+  const roomRequested = _placeholderToggles.room?.get()   || false;
+  const church  = churchId ? state.churches.find(c => c.id === churchId) : null;
+  const prefix  = church ? church.name : 'Placeholder';
+  const existing = state.attendees.filter(a => a.isPlaceholder && a.churchId === (churchId || null));
+  const startNum = existing.length + 1;
+
+  for (let i = 0; i < count; i++) {
+    await DB.saveAttendee({
+      id: DB.newId(), eventId: currentEventId(),
+      firstName: prefix, lastName: `#${startNum + i}`,
+      churchId: churchId || null,
+      ticketPaid, roomRequested, roomPaid: false, checkedIn: false,
+      isPlaceholder: true,
+    });
+  }
+  closeModal('modal-placeholder');
+  showToast(`${count} placeholder${count !== 1 ? 's' : ''} added`, 'success');
+  state.attendees = await DB.listAttendees(currentEventId());
+  renderAttendeesTab();
+  refreshStats();
+}
+
+// ── Export members CSV ────────────────────────────────────────────────────────
+async function exportMembersCSV() {
+  const allMembers  = await DB.listAllMembers();
+  if (!allMembers.length) { showToast('No members to export', 'info'); return; }
+  const churches = state.churches.length ? state.churches : await DB.listChurches();
+  const churchMap = Object.fromEntries(churches.map(c => [c.id, c.name]));
+  const header = ['MemberNumber', 'FirstName', 'LastName', 'Email', 'Phone', 'Church'];
+  const rows = allMembers.map(m => [
+    m.memberNumber || '', m.firstName || '', m.lastName || '',
+    m.email || '', m.phone || '', churchMap[m.churchId] || '',
+  ]);
+  const csv = [header, ...rows].map(r =>
+    r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(',')
+  ).join('\n');
+  const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
+  const a = document.createElement('a');
+  a.href = url; a.download = 'members.csv'; a.click();
+  URL.revokeObjectURL(url);
+  showToast('Members CSV downloaded', 'success');
 }
 
 // ── Event delegation ──────────────────────────────────────────────────────────
@@ -790,7 +1587,18 @@ function wireEvents() {
       if (ev) openEditEventModal(ev);
     },
     'delete-event': btn => deleteEvent(btn.dataset.id),
+    'clone-event':  btn => {
+      const ev = state.events.find(x => x.id === btn.dataset.id);
+      if (ev) openCloneEventModal(ev);
+    },
+    'upload-event': btn => promoteEventToServer(btn.dataset.id),
   });
+
+  // ── Refresh server events ──
+  document.getElementById('btn-refresh-events')?.addEventListener('click', pullServerEvents);
+
+  // ── Clone event modal ──
+  document.getElementById('btn-confirm-clone-event').addEventListener('click', confirmCloneEvent);
 
   // ── Dashboard tabs ──
   document.querySelectorAll('.tab-btn[data-tab]').forEach(btn => {
@@ -803,14 +1611,16 @@ function wireEvents() {
   });
 
   // ── Attendees ──
-  document.getElementById('btn-add-attendee').addEventListener('click', openNewAttendeeModal);
   document.getElementById('btn-add-attendee-empty')?.addEventListener('click', openNewAttendeeModal);
   document.getElementById('attendees-search').addEventListener('input', renderAttendeesTab);
   document.getElementById('attendees-church-filter').addEventListener('change', renderAttendeesTab);
   document.getElementById('btn-save-attendee').addEventListener('click', saveAttendee);
 
   delegate(document.getElementById('attendees-tbody'), 'data-action', {
-    'checkin':          btn => toggleCheckin(btn.dataset.id),
+    'checkin':             btn => toggleCheckin(btn.dataset.id),
+    'toggle-ticket':       btn => toggleAttendeePaid(btn.dataset.id, 'ticketPaid'),
+    'toggle-room-paid':    btn => toggleAttendeePaid(btn.dataset.id, 'roomPaid'),
+    'toggle-room-req':     btn => toggleAttendeePaid(btn.dataset.id, 'roomRequested'),
     'edit-attendee':    btn => {
       const a = state.attendees.find(x => x.id === btn.dataset.id);
       if (a) openEditAttendeeModal(a);
@@ -844,11 +1654,21 @@ function wireEvents() {
   });
 
   delegate(document.getElementById('purchases-tbody'), 'data-action', {
+    'toggle-group': btn => {
+      const id = btn.dataset.id;
+      _collapsedPurchaseGroups.has(id) ? _collapsedPurchaseGroups.delete(id) : _collapsedPurchaseGroups.add(id);
+      renderPurchasesTab();
+    },
+    'toggle-ticket':    btn => toggleAttendeePaid(btn.dataset.id, 'ticketPaid'),
+    'toggle-room-paid': btn => toggleAttendeePaid(btn.dataset.id, 'roomPaid'),
+    'add-purchase-for':      btn => openNewPurchaseModal(btn.dataset.id),
+    'add-purchase-general':  ()  => openNewPurchaseModal(null),
     'edit-purchase':   btn => {
       const p = state.purchases.find(x => x.id === btn.dataset.id);
       if (p) openEditPurchaseModal(p);
     },
     'delete-purchase': btn => deletePurchase(btn.dataset.id),
+    'toggle-purchase-paid': btn => togglePurchasePaid(btn.dataset.id),
   });
 
   // Prefab picker inside purchase modal
@@ -874,6 +1694,15 @@ function wireEvents() {
   // ── Export ──
   document.getElementById('btn-export-excel').addEventListener('click', doExportExcel);
   document.getElementById('btn-export-csv').addEventListener('click', doExportCSV);
+  document.getElementById('btn-export-members-csv')?.addEventListener('click', exportMembersCSV);
+
+  // ── Scan check-in ──
+  document.getElementById('checkin-scan')?.addEventListener('keydown', async (e) => {
+    if (e.key !== 'Enter') return;
+    const val = e.target.value.trim();
+    e.target.value = '';
+    await handleScanCheckin(val);
+  });
 
   // ── Churches screen ──
   document.getElementById('btn-new-church').addEventListener('click', openNewChurchModal);
@@ -882,6 +1711,7 @@ function wireEvents() {
   document.getElementById('btn-save-church').addEventListener('click', saveChurch);
 
   delegate(document.getElementById('churches-tbody'), 'data-action', {
+    'manage-members': btn => openMembersModal(btn.dataset.id),
     'edit-church':   btn => {
       const c = state.churches.find(x => x.id === btn.dataset.id);
       if (c) openEditChurchModal(c);
@@ -889,7 +1719,84 @@ function wireEvents() {
     'delete-church': btn => deleteChurch(btn.dataset.id),
   });
 
+  // ── Members modal ──
+  document.getElementById('btn-toggle-add-member').addEventListener('click', () => {
+    const form = document.getElementById('member-add-form');
+    if (form.classList.contains('hidden')) {
+      closeMemberAddForm();
+      form.classList.remove('hidden');
+      document.getElementById('member-first').focus();
+    } else {
+      closeMemberAddForm();
+    }
+  });
+  document.getElementById('btn-cancel-add-member').addEventListener('click', closeMemberAddForm);
+  document.getElementById('btn-save-member').addEventListener('click', saveMemberFromModal);
+  document.getElementById('members-search').addEventListener('input', e => renderMemberList(e.target.value));
+  delegate(document.getElementById('member-list'), 'data-action', {
+    'edit-member':   btn => editMemberInModal(btn.dataset.id),
+    'delete-member': btn => deleteMemberFromModal(btn.dataset.id),
+  });
+
+  // ── Attendee modal tabs ──
+  document.getElementById('btn-add-attendee').addEventListener('click', openNewAttendeeModal);
+  document.getElementById('modal-attendee').addEventListener('click', e => {
+    const tab = e.target.closest('[data-atab]');
+    if (tab) {
+      switchAttendeeTab(tab.dataset.atab);
+      if (tab.dataset.atab === 'from-members') {
+        state._allMembers = null; // always refresh list
+        renderAttendeeFromMembersList(document.getElementById('attendee-member-search').value);
+      }
+      return;
+    }
+    const sel = e.target.closest('[data-action="select-member"]');
+    if (sel) selectMemberForAttendee(sel.dataset.memberId);
+  });
+  document.getElementById('attendee-member-search').addEventListener('input', e => renderAttendeeFromMembersList(e.target.value));
+
+  document.getElementById('btn-sync-members').addEventListener('click', async () => {
+    const btn = document.getElementById('btn-sync-members');
+    btn.disabled = true;
+    btn.textContent = 'Syncing...';
+    try {
+      const changed = await Sync.pullGlobalStores();
+      state.churches    = await DB.listChurches();
+      state._allMembers = null; // bust cache so list re-fetches
+      await renderAttendeeFromMembersList(document.getElementById('attendee-member-search').value);
+      showToast(changed ? 'Members updated' : 'Already up to date');
+    } catch (e) {
+      showToast('Sync failed: ' + e.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Sync';
+    }
+  });
+
+  // ── Bulk add ──
+  document.getElementById('btn-add-by-church').addEventListener('click', openBulkAddModal);
+  document.getElementById('bulk-church-list').addEventListener('change', e => {
+    if (e.target.classList.contains('bulk-church-check')) updateBulkPreview();
+  });
+  document.getElementById('bulk-select-all').addEventListener('change', e => {
+    document.querySelectorAll('.bulk-church-check').forEach(cb => { cb.checked = e.target.checked; });
+    updateBulkPreview();
+  });
+  document.getElementById('btn-confirm-bulk-add').addEventListener('click', confirmBulkAdd);
+
+  // ── Placeholders ──
+  document.getElementById('btn-add-placeholders')?.addEventListener('click', openPlaceholderModal);
+  document.getElementById('btn-confirm-placeholders')?.addEventListener('click', confirmAddPlaceholders);
+
+  // ── Export members ──
+  document.getElementById('btn-export-members-modal')?.addEventListener('click', exportMembersCSV);
+
   // ── Settings ──
+  document.getElementById('btn-sign-in').addEventListener('click', async () => {
+    const server = await getServerUrl();
+    showAuthScreen(server, null);
+  });
+
   document.getElementById('btn-sync-now').addEventListener('click', async () => {
     try { await Sync.syncNow(); showToast('Sync complete', 'success'); }
     catch (e) { showToast('Sync failed: ' + e.message, 'error'); }
@@ -929,7 +1836,8 @@ function showAuthScreen(server, prefillEmail) {
   const screen = document.getElementById('auth-screen');
   screen.classList.remove('hidden');
 
-  // Reset to email step
+  // Reset status text and steps
+  document.getElementById('auth-status-top').textContent = 'Sign in to continue';
   document.getElementById('auth-step-email').classList.remove('hidden');
   document.getElementById('auth-step-waiting').classList.add('hidden');
   document.getElementById('auth-error').classList.add('hidden');
@@ -1040,55 +1948,73 @@ function setAuthLoading(on) {
 
 // ── Bootstrap ────────────────────────────────────────────────────────────────
 async function init() {
-  await DB.openDB();
+  // Apply dark mode instantly from localStorage — no DB wait needed
+  // The <head> inline script already sets html.dark-theme; mirror it to body
+  if (localStorage.getItem('dark_mode') === '1') {
+    document.documentElement.classList.add('dark-theme');
+    document.body.classList.add('dark-theme');
+  }
 
-  // Dark mode first (before any UI renders)
-  const dm = await DB.kvGet('dark_mode');
-  if (dm === '1') document.body.classList.add('dark-theme');
-
+  // Wire all UI immediately so buttons work regardless of DB state
   wireSyncPill();
   wireEvents();
   wireAuthScreen();
 
-  // Wire deep-link token handler (for re-auth after expiry)
+  // Wire deep-link token handler (for re-auth from magic link)
   window.ledgerBridge?.onDeepLinkToken?.(async ({ token }) => {
     const server = await getServerUrl();
     await onTokenReceived(token, server);
   });
 
-  // Auth check: own token → worship token → show login
-  const authResult = await ensureAuth({
-    onProgress: (msg) => {
-      document.getElementById('auth-status-top').textContent = msg;
-      document.getElementById('auth-screen').classList.remove('hidden');
-    },
-    onNeedLogin: (server, prefillEmail) => {
-      // Will be resolved when wireAuthScreen completes login
-    },
-  });
-
-  if (!authResult) {
-    // No stored/worship token — show login screen and wait
-    const server = await getServerUrl();
-    const { token: newToken, server: newServer } = await showAuthScreen(server, null);
-    Sync.configureSync(newServer, newToken);
-    Sync.startAutoSync(60000);
-  } else {
-    // Dismiss any progress overlay, configure sync
-    document.getElementById('auth-screen').classList.add('hidden');
-    Sync.configureSync(authResult.server, authResult.token);
-    Sync.startAutoSync(60000);
-    if (authResult.fromWorship) {
-      showToast('Signed in via Liturgia', 'success');
+  // Open IndexedDB with retry — non-fatal if it fails
+  try {
+    await DB.openDB();
+    // Sync dark mode pref from DB (may differ if changed from another install)
+    const dm = await DB.kvGet('dark_mode');
+    if (dm !== null) {
+      document.body.classList.toggle('dark-theme', dm === '1');
+      localStorage.setItem('dark_mode', dm);
     }
+  } catch (err) {
+    console.error('IndexedDB unavailable:', err);
+    showToast('Local storage unavailable — data will not persist this session.', 'error', 8000);
   }
 
   // Load churches globally (needed by attendee forms everywhere)
-  state.churches = await DB.listChurches();
+  try { state.churches = await DB.listChurches(); } catch { state.churches = []; }
 
+  // ── LOCAL FIRST: go straight to the app — no auth required ──────────────────
   navigate('events');
+  window.ledgerBridge?.splashDone?.();
+
+  // Auth in background — only needed for optional cloud sync
+  _tryAuthSilently();
+}
+
+/**
+ * Silently attempt to find a stored or worship-inherited token.
+ * If found, configure sync.  Never blocks the UI or shows a login screen.
+ */
+async function _tryAuthSilently() {
+  try {
+    const authResult = await ensureAuth({
+      onProgress: () => {},  // no UI progress; this runs after app is already visible
+      onNeedLogin: () => {},  // do not show login screen automatically
+    });
+    if (!authResult?.token) return;
+    // Seed dark mode from worship on first run
+    if (authResult.fromWorship && authResult.darkTheme && localStorage.getItem('dark_mode') === null) {
+      await applyDarkMode(true);
+    }
+    Sync.configureSync(authResult.server, authResult.token);
+    Sync.startAutoSync(60000);
+  } catch (err) {
+    console.error('Background auth failed:', err);
+  }
 }
 
 init().catch(err => {
   console.error('Ledger init failed:', err);
+  window.ledgerBridge?.splashDone?.(); // ensure splash closes even on crash
+  try { navigate('events'); } catch { /* ignore */ }
 });

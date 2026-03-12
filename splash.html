@@ -1,0 +1,45 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>Liturgia Ledger</title>
+  <style>
+    :root { --bg1: #0f1720; --bg2: #141923; --accent: #0078d4 }
+    html, body { height: 100%; margin: 0; background: linear-gradient(180deg, var(--bg1), var(--bg2)); -webkit-font-smoothing: antialiased; }
+    .wrap { height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 18px; }
+    .card { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 20px; border-radius: 14px; background: linear-gradient(180deg, rgba(255,255,255,0.02), rgba(255,255,255,0.01)); box-shadow: 0 10px 30px rgba(0,0,0,0.6); }
+    img.logo { width: 88px; height: 88px; border-radius: 12px; object-fit: cover; }
+    .title { font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; color: #fff; font-weight: 600; font-size: 18px; }
+    .subtitle { font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; color: rgba(255,255,255,0.45); font-size: 12px; margin-top: -6px; }
+    .loader-container { display: flex; flex-direction: column; align-items: center; gap: 8px; width: 100%; margin-top: 4px; }
+    .loader { height: 4px; width: 160px; background: rgba(255,255,255,0.06); border-radius: 2px; overflow: hidden; }
+    .loader > .bar { width: 0; height: 100%; background: linear-gradient(90deg, var(--accent), #00b0ff); transition: width 400ms ease-out; }
+    .status-text { font-family: Inter, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial; color: rgba(255,255,255,0.5); font-size: 12px; height: 14px; min-width: 160px; text-align: center; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <img class="logo" src="logo.png" alt="Liturgia Ledger">
+      <div class="title">Liturgia Ledger</div>
+      <div class="subtitle">Everything accounted for.</div>
+      <div class="loader-container">
+        <div class="loader"><div class="bar" id="bar"></div></div>
+        <div class="status-text" id="status-text"></div>
+      </div>
+    </div>
+  </div>
+  <script>
+    const { ipcRenderer } = require('electron');
+    const bar = document.getElementById('bar');
+    const statusText = document.getElementById('status-text');
+
+    ipcRenderer.on('splash:update-status', (_event, data) => {
+      if (!data) return;
+      statusText.textContent = data.message || '';
+      const pct = data.progress || 0;
+      bar.style.width = pct + '%';
+    });
+  </script>
+</body>
+</html>

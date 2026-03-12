@@ -47,7 +47,7 @@ body.dark-theme ::-webkit-scrollbar-thumb:hover { background: rgba(77,166,255,0.
   flex-shrink: 0;
   border-right: 1px solid #333;
 }
-#sidebar-logo {
+#sidebar-logo, .sidebar-header {
   padding: 14px 16px 10px;
   display: flex;
   align-items: center;
@@ -55,7 +55,7 @@ body.dark-theme ::-webkit-scrollbar-thumb:hover { background: rgba(77,166,255,0.
   border-bottom: 1px solid #333;
   flex-shrink: 0;
 }
-#sidebar-logo .logo-text {
+#sidebar-logo .logo-text, .sidebar-logo {
   font-size: 15px;
   font-weight: 700;
   color: #fff;
@@ -67,10 +67,11 @@ body.dark-theme ::-webkit-scrollbar-thumb:hover { background: rgba(77,166,255,0.
   letter-spacing: 1.5px;
   text-transform: uppercase;
 }
-#sidebar-nav {
+#sidebar-nav, .nav-list {
   flex: 1;
   overflow-y: auto;
   padding: 8px 0;
+  list-style: none;
 }
 .nav-section-label {
   font-size: 10px;
@@ -106,7 +107,7 @@ body.dark-theme ::-webkit-scrollbar-thumb:hover { background: rgba(77,166,255,0.
 .nav-item svg { flex-shrink: 0; opacity: 0.7; }
 .nav-item.active svg { opacity: 1; }
 
-#sidebar-footer {
+#sidebar-footer, .sidebar-footer {
   padding: 10px 16px;
   border-top: 1px solid #333;
   font-size: 12px;
@@ -275,6 +276,91 @@ body.dark-theme .badge.yellow { background: rgba(245,166,35,0.2); color: #ffca28
 body.dark-theme .badge.red    { background: rgba(220,80,70,0.2);  color: #ef9a9a; }
 body.dark-theme .badge.blue   { background: rgba(77,166,255,0.15);color: #4da6ff; }
 body.dark-theme .badge.grey   { background: rgba(255,255,255,0.07);color: #999; }
+
+/* ─── Clickable badge toggles (inline paid / status buttons) ─────────────── */
+.badge-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  white-space: nowrap;
+  border: none;
+  cursor: pointer;
+  transition: filter 0.1s, transform 0.1s;
+}
+.badge-btn:hover  { filter: brightness(0.88); transform: scale(1.04); }
+.badge-btn:active { transform: scale(0.97); }
+.badge-btn.green  { background: rgba(76,175,80,0.15);  color: #2e7d32; }
+.badge-btn.yellow { background: rgba(245,166,35,0.15); color: #a06000; }
+.badge-btn.grey   { background: rgba(0,0,0,0.07);      color: #666; cursor: default; }
+.badge-btn.grey:hover { filter: none; transform: none; }
+body.dark-theme .badge-btn.green  { background: rgba(76,175,80,0.2);   color: #81c784; }
+body.dark-theme .badge-btn.yellow { background: rgba(245,166,35,0.2);  color: #ffca28; }
+body.dark-theme .badge-btn.grey   { background: rgba(255,255,255,0.07);color: #999; }
+
+/* ─── Purchase grouped view ───────────────────────────────────────────────── */
+.purchase-group-hdr td {
+  background: #f5f5f5;
+  padding: 8px 12px;
+  font-size: 13px;
+  border-bottom: 2px solid #e0e0e0;
+  user-select: none;
+}
+body.dark-theme .purchase-group-hdr td {
+  background: #2a2a2a;
+  border-bottom-color: #444;
+}
+.expand-btn {
+  background: none;
+  border: none;
+  cursor: pointer;
+  color: #666;
+  font-size: 10px;
+  padding: 0 6px 0 0;
+  vertical-align: middle;
+  line-height: 1;
+}
+body.dark-theme .expand-btn { color: #999; }
+.expand-btn:hover { color: #000; }
+body.dark-theme .expand-btn:hover { color: #fff; }
+.group-label {
+  font-weight: 600;
+  color: #333;
+  vertical-align: middle;
+}
+body.dark-theme .group-label { color: #eee; }
+.group-meta {
+  margin-left: 10px;
+  font-size: 12px;
+  color: #888;
+  vertical-align: middle;
+}
+body.dark-theme .group-meta { color: #999; }
+.unpaid-highlight {
+  color: #a06000;
+  font-weight: 600;
+}
+body.dark-theme .unpaid-highlight { color: #ffca28; }
+.group-add-btn {
+  float: right;
+  font-size: 11px;
+  padding: 2px 8px;
+}
+.purchase-sub-row td {
+  padding: 6px 12px;
+  border-bottom: 1px solid #f0f0f0;
+  font-size: 13px;
+}
+body.dark-theme .purchase-sub-row td { border-bottom-color: #333; }
+.sub-item {
+  padding-left: 28px !important;
+  color: #444;
+}
+body.dark-theme .sub-item { color: #ccc; }
 
 /* ─── Summary stat cards (dashboard row) ─────────────────────────────────── */
 .stat-cards {
@@ -901,7 +987,8 @@ body.dark-theme .loading-overlay { background: rgba(30,34,37,0.75); }
   justify-content: center;
   z-index: 50000;
 }
-body.dark-theme #auth-screen { background: #1a1a1a; }
+body.dark-theme #auth-screen,
+html.dark-theme #auth-screen { background: #1a1a1a; }
 .auth-card {
   background: #fff;
   border-radius: 10px;
@@ -939,10 +1026,37 @@ body.dark-theme .auth-title { color: #eee; }
   flex-direction: column;
   gap: 10px;
 }
-.event-card-name { font-size: 15px; font-weight: 700; color: #222; }
+.event-card-name { font-size: 15px; font-weight: 700; color: #222; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .event-card-meta { font-size: 12px; color: #999; display: flex; gap: 10px; flex-wrap: wrap; }
 .event-card-actions { display: flex; gap: 6px; margin-top: 4px; }
 body.dark-theme .event-card-name { color: #eee; }
+
+/* ─── Scope badge ────────────────────────────────────────────────────────── */
+.scope-badge {
+  display: inline-block;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 20px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.scope-badge.local {
+  background: rgba(0,0,0,0.07);
+  color: #666;
+}
+.scope-badge.server {
+  background: rgba(0,120,212,0.12);
+  color: #0078d4;
+}
+body.dark-theme .scope-badge.local {
+  background: rgba(255,255,255,0.08);
+  color: #aaa;
+}
+body.dark-theme .scope-badge.server {
+  background: rgba(74,158,255,0.15);
+  color: #4a9eff;
+}
 
 /* ─── Tab panels ─────────────────────────────────────────────────────────── */
 .tab-panel { display: none; }
@@ -1046,9 +1160,33 @@ body.dark-theme .crumb-link { color: #4da6ff; }
   border-radius: 4px;
 }
 
-/* ─── Form select sm ─────────────────────────────────────────────────────── */
-.form-select { font-size: 13px; font-family: inherit; }
-.form-select-sm { padding: 4px 8px; font-size: 12px; }
+/* ─── Form select (toolbar dropdowns) ───────────────────────────────────── */
+select.form-select {
+  height: 36px;
+  padding: 0 28px 0 10px;
+  border: 1px solid #ddd;
+  border-radius: 6px;
+  background: #fff;
+  color: #222;
+  font-size: 13px;
+  font-family: inherit;
+  outline: none;
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23888' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 9px center;
+  cursor: pointer;
+  transition: border-color 0.15s;
+}
+select.form-select:focus { border-color: #0078d4; }
+.form-select-sm { height: 30px; padding: 0 24px 0 8px; font-size: 12px; }
+body.dark-theme select.form-select {
+  background-color: #2a2a2a;
+  border-color: #444;
+  color: #eee;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1l5 5 5-5' stroke='%23aaa' stroke-width='1.5' fill='none' stroke-linecap='round'/%3E%3C/svg%3E");
+}
 
 /* ─── Modal subtext ──────────────────────────────────────────────────────── */
 .modal-subtext { font-size: 13px; color: #888; margin: 4px 0 10px; }
@@ -1060,6 +1198,147 @@ body.dark-theme .required { color: #e74c3c; }
 
 /* ─── Empty state text ───────────────────────────────────────────────────── */
 .empty-text { font-size: 13px; color: #aaa; margin: 0 0 10px; }
+
+/* ─── Church members modal ───────────────────────────────────────────────── */
+.members-toolbar { display: flex; gap: 8px; align-items: center; }
+.member-add-form {
+  background: #f9f9f9;
+  border: 1px solid #e0e0e0;
+  border-radius: 8px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+body.dark-theme .member-add-form { background: #252929; border-color: #333; }
+.member-form-actions { display: flex; justify-content: flex-end; gap: 8px; }
+.member-list { display: flex; flex-direction: column; }
+.member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 2px;
+  border-bottom: 1px solid #f0f0f0;
+}
+body.dark-theme .member-row { border-bottom-color: #2a2a2a; }
+.member-row:last-child { border-bottom: none; }
+.member-info { flex: 1; min-width: 0; }
+.member-name { font-size: 13px; font-weight: 600; color: #222; }
+body.dark-theme .member-name { color: #eee; }
+.member-meta { font-size: 12px; color: #999; }
+.member-row-actions { display: flex; gap: 4px; flex-shrink: 0; }
+
+/* ─── Attendee modal tab bar ─────────────────────────────────────────────── */
+.modal-tab-bar {
+  display: flex;
+  border-bottom: 1px solid #e0e0e0;
+  padding: 10px 20px 0;
+  gap: 0;
+  flex-shrink: 0;
+}
+body.dark-theme .modal-tab-bar { border-bottom-color: #333; }
+.modal-tab-panel {
+  padding: 14px 20px 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+  overflow-y: auto;
+}
+.modal-tab-panel.hidden { display: none; }
+
+/* ─── Attendee from-members list ─────────────────────────────────────────── */
+.member-search-bar {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding-bottom: 8px;
+}
+.member-search-bar .form-input { flex: 1; }
+.member-select-list {
+  overflow-y: auto;
+  max-height: 300px;
+  border: 1px solid #eee;
+  border-radius: 6px;
+  display: flex;
+  flex-direction: column;
+}
+body.dark-theme .member-select-list { border-color: #333; }
+.member-select-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 12px;
+  border-bottom: 1px solid #f0f0f0;
+}
+body.dark-theme .member-select-row { border-bottom-color: #2a2a2a; }
+.member-select-row:last-child { border-bottom: none; }
+.member-select-row:hover { background: #f9f9f9; }
+body.dark-theme .member-select-row:hover { background: #252929; }
+.member-select-info { flex: 1; min-width: 0; }
+.member-church { font-size: 11px; color: #999; }
+
+/* ─── Bulk add from churches ─────────────────────────────────────────────── */
+.bulk-select-all-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #eee;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  color: #222;
+}
+body.dark-theme .bulk-select-all-row { border-bottom-color: #333; color: #eee; }
+.church-checkbox-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 240px;
+  overflow-y: auto;
+}
+.bulk-check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 4px;
+  cursor: pointer;
+  border-radius: 5px;
+  font-size: 13px;
+}
+.bulk-check-row:hover { background: #f5f5f5; }
+body.dark-theme .bulk-check-row:hover { background: #252929; }
+.bulk-check-row input[type="checkbox"] { width: 15px; height: 15px; accent-color: #0078d4; flex-shrink: 0; }
+.bulk-church-name { flex: 1; color: #222; }
+body.dark-theme .bulk-church-name { color: #eee; }
+.bulk-church-count { font-size: 12px; color: #999; }
+.bulk-defaults { padding: 10px 0 0; border-top: 1px solid #eee; margin-top: 4px; }
+body.dark-theme .bulk-defaults { border-top-color: #333; }
+.bulk-preview { font-size: 13px; color: #0078d4; font-weight: 500; padding-top: 4px; }
+
+/* ─── Clone event options ─────────────────────────────────────────────────── */
+.clone-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.clone-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: #333;
+  cursor: pointer;
+  padding: 6px 8px;
+  border-radius: 6px;
+  user-select: none;
+}
+.clone-option:hover { background: #f5f5f5; }
+.clone-option input[type="checkbox"] { width: 15px; height: 15px; accent-color: #0078d4; flex-shrink: 0; }
+body.dark-theme .clone-option { color: #ddd; }
+body.dark-theme .clone-option:hover { background: #2a2a2a; }
+body.dark-theme .bulk-preview { color: #4da6ff; }
 .empty-icon { margin-bottom: 10px; color: #ccc; }
 body.dark-theme .empty-text { color: #555; }
 body.dark-theme .empty-icon { color: #444; }
@@ -1078,7 +1357,8 @@ body.dark-theme .empty-icon { color: #444; }
 }
 .auth-title { font-size: 22px; font-weight: 800; color: #0078d4; }
 .auth-sub { font-size: 13px; color: #999; margin-top: -8px; }
-body.dark-theme .auth-box {
+body.dark-theme .auth-box,
+html.dark-theme .auth-box {
   background: #23272a;
   box-shadow: 0 8px 32px rgba(0,0,0,0.5);
 }
@@ -1112,6 +1392,75 @@ body.dark-theme .auth-error { background: #3a1a1a; color: #f88; border-color: #6
 body.dark-theme .auth-worship-hint { color: #666; border-top-color: #333; }
 
 .auth-btn-full { width: 100%; }
+
+/* ── Member number badge ──────────────────────────────────────────────────── */
+.member-num-badge {
+  display: inline-block;
+  font-size: 10px; font-weight: 700; font-variant-numeric: tabular-nums;
+  background: rgba(90,120,200,0.12); color: #3a5ccc;
+  border-radius: 4px; padding: 1px 5px; margin-right: 3px;
+  vertical-align: middle; white-space: nowrap;
+}
+body.dark-theme .member-num-badge {
+  background: rgba(120,150,255,0.15); color: #8aabff;
+}
+
+/* ── Placeholder attendee row ─────────────────────────────────────────────── */
+.placeholder-row td { color: #999; font-style: italic; }
+body.dark-theme .placeholder-row td { color: #666; }
+.ph-badge {
+  display: inline-block; font-size: 9px; font-weight: 700; letter-spacing: 0.04em;
+  background: rgba(0,0,0,0.07); color: #888;
+  border-radius: 3px; padding: 1px 4px; margin-left: 4px;
+  vertical-align: middle;
+}
+body.dark-theme .ph-badge { background: rgba(255,255,255,0.08); color: #666; }
+
+.placeholder-notice {
+  background: rgba(245,166,35,0.1); color: #a06000;
+  border: 1px solid rgba(245,166,35,0.3);
+  border-radius: 6px; padding: 7px 10px; font-size: 12px; margin-bottom: 10px;
+}
+body.dark-theme .placeholder-notice {
+  background: rgba(245,166,35,0.08); color: #ffca28; border-color: rgba(245,166,35,0.2);
+}
+
+/* ── Scan check-in toolbar ────────────────────────────────────────────────── */
+.scan-toolbar {
+  display: flex; align-items: center; gap: 8px;
+  padding: 6px 0 2px 0;
+}
+.scan-input {
+  flex: 1; height: 34px; min-width: 0;
+  padding: 0 10px; border-radius: 6px; font-size: 13px;
+  border: 1px solid #d0d0d0; background: #f9f9f9; color: #111;
+  outline: none; transition: border-color 0.15s, box-shadow 0.15s;
+}
+.scan-input:focus {
+  border-color: #4a6cf7; box-shadow: 0 0 0 2px rgba(74,108,247,0.15);
+  background: #fff;
+}
+.scan-input::placeholder { color: #aaa; }
+body.dark-theme .scan-input {
+  background: #1e1e1e; color: #eee; border-color: #3a3a3a;
+}
+body.dark-theme .scan-input:focus {
+  border-color: #5f7fff; box-shadow: 0 0 0 2px rgba(95,127,255,0.2);
+  background: #252525;
+}
+body.dark-theme .scan-input::placeholder { color: #555; }
+
+/* ── Member number display row (inside forms) ──────────────────────────────── */
+.member-num-row {
+  font-size: 12px; color: #666; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;
+}
+body.dark-theme .member-num-row { color: #888; }
+
+/* ── Form hint ────────────────────────────────────────────────────────────── */
+.form-hint {
+  font-size: 12px; color: #888; margin-bottom: 10px;
+}
+body.dark-theme .form-hint { color: #666; }
 
 .account-info {
   background: #f5f5f5; border-radius: 8px; padding: 12px 16px; margin-bottom: 4px;

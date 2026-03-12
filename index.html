@@ -3,12 +3,15 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.sheetjs.com; style-src 'self' 'unsafe-inline'; connect-src 'self' https://jacqueb.me; img-src 'self' data:;" />
   <title>Liturgia Ledger</title>
   <link rel="stylesheet" href="style.css" />
+  <!-- Apply dark mode before first paint to avoid flash of light theme -->
+  <script>if (localStorage.getItem('dark_mode') === '1') document.documentElement.classList.add('dark-theme');</script>
   <script src="https://cdn.sheetjs.com/xlsx-latest/package/dist/xlsx.full.min.js" defer></script>
 </head>
 <body>
-
+<script>if (document.documentElement.classList.contains('dark-theme')) document.body.classList.add('dark-theme');</script>
 <!-- ── Auth overlay ─────────────────────────────────────────────────────────── -->
 <div id="auth-screen" class="auth-screen hidden">
   <div class="auth-box">
@@ -119,6 +122,7 @@
           </svg>
           <input class="search-input" id="events-search" type="search" placeholder="Search events…" />
         </div>
+        <button class="btn ghost" id="btn-refresh-events">Refresh</button>
         <button class="btn primary" id="btn-new-event">New Event</button>
       </div>
       <div id="events-list" class="event-list"></div>
@@ -183,7 +187,19 @@
           <select class="form-select form-select-sm" id="attendees-church-filter">
             <option value="">All churches</option>
           </select>
+          <button class="btn ghost" id="btn-add-by-church">Add by Church</button>
+          <button class="btn ghost" id="btn-add-placeholders">Add Placeholders</button>
           <button class="btn primary" id="btn-add-attendee">Add Attendee</button>
+        </div>
+        <div class="scan-toolbar">
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" style="opacity:0.5;flex-shrink:0">
+            <rect x="1" y="3" width="2" height="10" fill="currentColor"/>
+            <rect x="4" y="3" width="1" height="10" fill="currentColor"/>
+            <rect x="6" y="3" width="2" height="10" fill="currentColor"/>
+            <rect x="9" y="3" width="1" height="10" fill="currentColor"/>
+            <rect x="11" y="3" width="3" height="10" fill="currentColor"/>
+          </svg>
+          <input class="scan-input" id="checkin-scan" type="search" placeholder="Scan member ID or barcode to check in (press Enter)…" autocomplete="off" />
         </div>
         <div class="ledger-table-wrap">
           <table class="ledger-table" id="attendees-table">
@@ -193,7 +209,6 @@
                 <th>Church</th>
                 <th>Ticket</th>
                 <th>Room</th>
-                <th>Room Paid</th>
                 <th>Checked In</th>
                 <th></th>
               </tr>
@@ -229,9 +244,9 @@
           <table class="ledger-table" id="purchases-table">
             <thead>
               <tr>
-                <th>Attendee</th>
                 <th>Item</th>
                 <th>Amount</th>
+                <th>Paid</th>
                 <th>Date</th>
                 <th></th>
               </tr>
@@ -252,6 +267,7 @@
           <div class="export-actions">
             <button class="btn primary" id="btn-export-excel">Export to Excel (.xlsx)</button>
             <button class="btn ghost" id="btn-export-csv">Export Attendees (.csv)</button>
+            <button class="btn ghost" id="btn-export-members-csv">Export All Members (.csv)</button>
           </div>
         </div>
       </div>
@@ -276,7 +292,7 @@
               <th>Church Name</th>
               <th>City / Region</th>
               <th>Contact</th>
-              <th>Events</th>
+              <th>Members</th>
               <th></th>
             </tr>
           </thead>
@@ -299,6 +315,7 @@
             <div class="account-plan" id="account-plan"></div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+            <button class="btn ghost" id="btn-sign-in">Connect to Server</button>
             <button class="btn ghost" id="btn-sync-now">Sync Now</button>
             <button class="btn danger" id="btn-sign-out">Sign Out</button>
           </div>
@@ -378,6 +395,55 @@
   </div>
 </div>
 
+<!-- Clone / duplicate event modal -->
+<div class="modal-backdrop hidden" id="modal-clone-event">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Duplicate Event</div>
+      <button class="modal-close" data-close="modal-clone-event">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div class="form-group">
+        <label class="form-label" for="clone-event-name">New Event Name <span class="required">*</span></label>
+        <input class="form-input" id="clone-event-name" type="text" placeholder="Annual Conference 2026" required />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="clone-event-start">Start Date</label>
+          <input class="form-input" id="clone-event-start" type="date" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="clone-event-end">End Date</label>
+          <input class="form-input" id="clone-event-end" type="date" />
+        </div>
+      </div>
+      <div class="form-group">
+        <label class="form-label">Copy from original</label>
+        <div class="clone-options">
+          <label class="clone-option">
+            <input type="checkbox" id="clone-copy-attendees" checked />
+            <span>Attendees (all payment &amp; check-in status reset)</span>
+          </label>
+          <label class="clone-option">
+            <input type="checkbox" id="clone-copy-prefabs" checked />
+            <span>Purchase items / price list</span>
+          </label>
+          <label class="clone-option">
+            <input type="checkbox" id="clone-copy-rooms" />
+            <span>Rooms</span>
+          </label>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-clone-event">Cancel</button>
+      <button class="btn primary" id="btn-confirm-clone-event">Duplicate</button>
+    </div>
+  </div>
+</div>
+
 <!-- Church editor modal -->
 <div class="modal-backdrop hidden" id="modal-church">
   <div class="modal">
@@ -421,6 +487,99 @@
   </div>
 </div>
 
+<!-- Church members modal -->
+<div class="modal-backdrop hidden" id="modal-church-members">
+  <div class="modal wide">
+    <div class="modal-header">
+      <div class="modal-title" id="modal-church-members-title">Church Members</div>
+      <button class="modal-close" data-close="modal-church-members">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <input type="hidden" id="members-church-id" />
+      <div class="members-toolbar">
+        <input class="form-input" id="members-search" type="text" placeholder="Search members..." />
+        <button class="btn ghost btn-sm" id="btn-toggle-add-member">Add Member</button>
+      </div>
+      <div class="member-add-form hidden" id="member-add-form">
+        <input type="hidden" id="member-id" />
+        <div class="member-num-row hidden" id="member-number-row">
+          Member <span class="member-num-badge" id="member-number-display"></span>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">First Name <span class="required">*</span></label>
+            <input class="form-input" id="member-first" type="text" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Last Name <span class="required">*</span></label>
+            <input class="form-input" id="member-last" type="text" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Email</label>
+            <input class="form-input" id="member-email" type="email" />
+          </div>
+          <div class="form-group">
+            <label class="form-label">Phone</label>
+            <input class="form-input" id="member-phone" type="tel" />
+          </div>
+        </div>
+        <div class="member-form-actions">
+          <button class="btn ghost btn-sm" id="btn-cancel-add-member">Cancel</button>
+          <button class="btn primary btn-sm" id="btn-save-member">Save Member</button>
+        </div>
+      </div>
+      <div class="member-list" id="member-list"></div>
+      <div class="empty-state hidden" id="members-empty">
+        <p class="empty-text">No members yet.</p>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn ghost" id="btn-export-members-modal">Export CSV</button>
+      <button class="btn" data-close="modal-church-members">Close</button>
+    </div>
+  </div>
+</div>
+
+<!-- Bulk add attendees from church members -->
+<div class="modal-backdrop hidden" id="modal-bulk-attendees">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Add Attendees from Churches</div>
+      <button class="modal-close" data-close="modal-bulk-attendees">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <label class="bulk-select-all-row">
+        <input type="checkbox" id="bulk-select-all" />
+        <span>Select All</span>
+      </label>
+      <div class="church-checkbox-list" id="bulk-church-list"></div>
+      <div class="bulk-defaults">
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Ticket Paid for all</label>
+            <div class="toggle" id="bulk-ticket-paid"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Room Requested for all</label>
+            <div class="toggle" id="bulk-room-req"></div>
+          </div>
+        </div>
+      </div>
+      <div class="bulk-preview" id="bulk-preview">Select churches above</div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-bulk-attendees">Cancel</button>
+      <button class="btn primary" id="btn-confirm-bulk-add">Add Attendees</button>
+    </div>
+  </div>
+</div>
+
 <!-- Attendee editor modal -->
 <div class="modal-backdrop hidden" id="modal-attendee">
   <div class="modal wide">
@@ -430,57 +589,80 @@
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
       </button>
     </div>
-    <div class="modal-body">
-      <input type="hidden" id="attendee-id" />
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label" for="attendee-first">First Name <span class="required">*</span></label>
-          <input class="form-input" id="attendee-first" type="text" required />
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="attendee-last">Last Name <span class="required">*</span></label>
-          <input class="form-input" id="attendee-last" type="text" required />
-        </div>
+    <div class="modal-body" style="gap:0;padding:0;">
+      <!-- Tab bar -->
+      <div class="modal-tab-bar">
+        <button class="tab-btn active" data-atab="manual">Manual Entry</button>
+        <button class="tab-btn" data-atab="from-members">From Members</button>
       </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label" for="attendee-church">Church</label>
-          <select class="form-input" id="attendee-church">
-            <option value="">-- No church --</option>
-          </select>
+      <!-- From Members panel -->
+      <div class="modal-tab-panel hidden" id="atab-from-members">
+        <div class="member-search-bar">
+          <input class="form-input" id="attendee-member-search" type="text" placeholder="Search by name or church..." />
+          <button class="btn ghost btn-sm" id="btn-sync-members" title="Pull latest members from server">Sync</button>
         </div>
-        <div class="form-group">
-          <label class="form-label" for="attendee-email">Email</label>
-          <input class="form-input" id="attendee-email" type="email" />
-        </div>
+        <div class="member-select-list" id="attendee-member-list"></div>
       </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label" for="attendee-phone">Phone</label>
-          <input class="form-input" id="attendee-phone" type="tel" />
+      <!-- Manual entry panel -->
+      <div class="modal-tab-panel" id="atab-manual">
+        <input type="hidden" id="attendee-id" />
+        <input type="hidden" id="attendee-member-id" />
+        <div class="member-num-row hidden" id="attendee-member-num-row">
+          Member <span class="member-num-badge" id="attendee-member-num-display"></span>
+        </div>
+        <div class="placeholder-notice hidden" id="attendee-placeholder-notice">
+          Fill in real details below to resolve this placeholder.
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="attendee-first">First Name <span class="required">*</span></label>
+            <input class="form-input" id="attendee-first" type="text" required />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="attendee-last">Last Name <span class="required">*</span></label>
+            <input class="form-input" id="attendee-last" type="text" required />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="attendee-church">Church</label>
+            <select class="form-input" id="attendee-church">
+              <option value="">-- No church --</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="attendee-email">Email</label>
+            <input class="form-input" id="attendee-email" type="email" />
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label" for="attendee-phone">Phone</label>
+            <input class="form-input" id="attendee-phone" type="tel" />
+          </div>
+          <div class="form-group">
+            <label class="form-label" for="attendee-ticket-paid">Ticket Paid</label>
+            <div class="toggle" id="attendee-toggle-ticket"></div>
+          </div>
+        </div>
+        <div class="form-row">
+          <div class="form-group">
+            <label class="form-label">Room Requested</label>
+            <div class="toggle" id="attendee-toggle-room"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Room Paid</label>
+            <div class="toggle" id="attendee-toggle-room-paid"></div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Checked In</label>
+            <div class="toggle" id="attendee-toggle-checkedin"></div>
+          </div>
         </div>
         <div class="form-group">
-          <label class="form-label" for="attendee-ticket-paid">Ticket Paid</label>
-          <div class="toggle" id="attendee-toggle-ticket"></div>
+          <label class="form-label" for="attendee-notes">Notes</label>
+          <textarea class="form-input" id="attendee-notes" rows="2"></textarea>
         </div>
-      </div>
-      <div class="form-row">
-        <div class="form-group">
-          <label class="form-label">Room Requested</label>
-          <div class="toggle" id="attendee-toggle-room"></div>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Room Paid</label>
-          <div class="toggle" id="attendee-toggle-room-paid"></div>
-        </div>
-        <div class="form-group">
-          <label class="form-label">Checked In</label>
-          <div class="toggle" id="attendee-toggle-checkedin"></div>
-        </div>
-      </div>
-      <div class="form-group">
-        <label class="form-label" for="attendee-notes">Notes</label>
-        <textarea class="form-input" id="attendee-notes" rows="2"></textarea>
       </div>
     </div>
     <div class="modal-footer">
@@ -511,9 +693,15 @@
           <input class="form-input" id="room-capacity" type="number" min="1" placeholder="2" />
         </div>
       </div>
-      <div class="form-group">
-        <label class="form-label" for="room-type">Type</label>
-        <input class="form-input" id="room-type" type="text" placeholder="Single, Double, Suite…" />
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label" for="room-type">Type</label>
+          <input class="form-input" id="room-type" type="text" placeholder="Single, Double, Suite…" />
+        </div>
+        <div class="form-group">
+          <label class="form-label" for="room-price">Price</label>
+          <input class="form-input" id="room-price" type="number" min="0" step="0.01" placeholder="0.00" />
+        </div>
       </div>
       <div class="form-group">
         <label class="form-label" for="room-notes">Notes</label>
@@ -581,8 +769,18 @@
           <input class="form-input" id="purchase-amount" type="number" min="0" step="0.01" placeholder="0.00" required />
         </div>
         <div class="form-group">
+          <label class="form-label" for="purchase-quantity">Qty</label>
+          <input class="form-input" id="purchase-quantity" type="number" min="1" step="1" value="1" />
+        </div>
+        <div class="form-group">
           <label class="form-label" for="purchase-date">Date</label>
           <input class="form-input" id="purchase-date" type="date" />
+        </div>
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Paid</label>
+          <div class="toggle" id="purchase-toggle-paid"></div>
         </div>
       </div>
       <div class="form-group">
@@ -646,6 +844,45 @@
     <div class="modal-footer">
       <button class="btn" data-close="modal-prefab-item">Cancel</button>
       <button class="btn primary" id="btn-save-prefab-item">Save</button>
+    </div>
+  </div>
+</div>
+
+<!-- Placeholder attendees modal -->
+<div class="modal-backdrop hidden" id="modal-placeholder">
+  <div class="modal">
+    <div class="modal-header">
+      <div class="modal-title">Add Placeholder Attendees</div>
+      <button class="modal-close" data-close="modal-placeholder">
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none"><line x1="2" y1="2" x2="14" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><line x1="14" y1="2" x2="2" y2="14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <p class="form-hint">Creates blank attendee slots you can fill in during check-in.</p>
+      <div class="form-group">
+        <label class="form-label" for="placeholder-church">Church (optional)</label>
+        <select class="form-input" id="placeholder-church">
+          <option value="">-- No church --</option>
+        </select>
+      </div>
+      <div class="form-group">
+        <label class="form-label" for="placeholder-count">How many placeholders?</label>
+        <input class="form-input" id="placeholder-count" type="number" min="1" max="50" value="1" />
+      </div>
+      <div class="form-row">
+        <div class="form-group">
+          <label class="form-label">Ticket Paid</label>
+          <div class="toggle" id="placeholder-toggle-ticket"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Room Requested</label>
+          <div class="toggle" id="placeholder-toggle-room"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn" data-close="modal-placeholder">Cancel</button>
+      <button class="btn primary" id="btn-confirm-placeholders">Add Placeholders</button>
     </div>
   </div>
 </div>
